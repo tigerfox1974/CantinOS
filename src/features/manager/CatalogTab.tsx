@@ -456,7 +456,7 @@ export function CatalogTab({ token }: { token: string }) {
                               src={product.imageUrl}
                               alt=""
                               className="rounded border"
-                              style={{ width: 44, height: 44, objectFit: 'cover' }}
+                              style={{ width: 44, height: 44, objectFit: 'contain', padding: 3, background: '#ffffff' }}
                               loading="lazy"
                             />
                           ) : (

@@ -555,7 +555,7 @@ export function ProductFormModal({
                   src={imageUrl}
                   alt="Ürün görseli önizlemesi"
                   className="rounded border"
-                  style={{ width: 88, height: 88, objectFit: 'cover' }}
+                  style={{ width: 88, height: 88, objectFit: 'contain', padding: 6, background: '#ffffff' }}
                 />
               ) : (
                 <div
