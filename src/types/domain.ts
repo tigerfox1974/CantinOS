@@ -10,6 +10,19 @@ export type PaymentMethod = 'CASH' | 'CARD'
 
 export type AvailabilityStatus = 'ACTIVE' | 'CLOSED' | 'ARCHIVED'
 
+export type StockRestockRule = 'ALWAYS' | 'IF_NOT_PREPARING' | 'MANAGER_DECIDES'
+
+export type StockMovementType =
+  | 'RESTOCK'
+  | 'ORDER_RESERVE'
+  | 'ORDER_CANCEL_RETURN'
+  | 'ORDER_REFUND_RETURN'
+  | 'WASTE'
+  | 'TREAT'
+  | 'STAFF_CONSUMPTION'
+  | 'COUNT_CORRECTION'
+  | 'MANUAL_ZERO'
+
 export type ProblemType =
   | 'OUT_OF_STOCK'
   | 'MISSING_INGREDIENT'
@@ -41,6 +54,9 @@ export interface MenuProduct {
   availabilityStatus: AvailabilityStatus
   availabilityNote: string | null
   quickModifiers?: string[]
+  trackStock?: boolean
+  stockQuantity?: number | null
+  lowStockThreshold?: number | null
 }
 
 export interface MenuCategory {
@@ -215,6 +231,10 @@ export interface ProductInput {
   sortOrder?: number
   availabilityStatus?: AvailabilityStatus
   quickModifiers?: string[]
+  trackStock?: boolean
+  stockQuantity?: number
+  lowStockThreshold?: number
+  stockRestockRule?: StockRestockRule
 }
 
 export interface CategoryInput {
@@ -287,6 +307,40 @@ export interface AdminProduct {
   availabilityNote: string | null
   availabilityNotePublic: boolean
   quickModifiers?: string[]
+  trackStock: boolean
+  stockQuantity: number
+  lowStockThreshold: number
+  stockRestockRule: StockRestockRule
+  autoClosedByStock: boolean
+}
+
+export interface StockProductSummary {
+  id: string
+  categoryId: string
+  categoryName: string
+  name: string
+  availabilityStatus: AvailabilityStatus
+  availabilityNote: string | null
+  trackStock: boolean
+  stockQuantity: number
+  lowStockThreshold: number
+  stockRestockRule: StockRestockRule
+  autoClosedByStock: boolean
+}
+
+export interface StockMovement {
+  id: string
+  productId: string
+  productName: string
+  movementType: StockMovementType
+  delta: number
+  quantityBefore: number
+  quantityAfter: number
+  orderId: string | null
+  orderNumber: number | null
+  note: string | null
+  staffName: string | null
+  createdAt: string
 }
 
 export interface AdminDeliverySlot {

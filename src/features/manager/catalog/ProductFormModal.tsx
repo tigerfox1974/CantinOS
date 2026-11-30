@@ -2,7 +2,7 @@ import { useState, type ChangeEvent, type FormEvent } from 'react'
 import { Modal } from '../../../components/Modal'
 import { staffAdminApi, uploadProductImage } from '../../../lib/api'
 import { toUserMessage } from '../../../lib/errors'
-import type { AdminCategory, AdminProduct, ProductInput } from '../../../types/domain'
+import type { AdminCategory, AdminProduct, ProductInput, StockRestockRule } from '../../../types/domain'
 import { parsePriceInput, parseSortOrderInput } from './formUtils'
 
 const MAX_IMAGE_BYTES = 3 * 1024 * 1024
@@ -49,6 +49,8 @@ interface ProductFormErrors {
   description?: string
   price?: string
   sortOrder?: string
+  stockQuantity?: string
+  lowStockThreshold?: string
 }
 
 export function ProductFormModal({
@@ -68,6 +70,12 @@ export function ProductFormModal({
     product ? product.price.toFixed(2).replace('.', ',') : '',
   )
   const [sortText, setSortText] = useState(String(product?.sortOrder ?? 0))
+  const [trackStock, setTrackStock] = useState(product?.trackStock ?? false)
+  const [stockQtyText, setStockQtyText] = useState(String(product?.stockQuantity ?? 0))
+  const [lowThresholdText, setLowThresholdText] = useState(String(product?.lowStockThreshold ?? 5))
+  const [restockRule, setRestockRule] = useState<StockRestockRule>(
+    product?.stockRestockRule ?? 'ALWAYS',
+  )
   const [imageUrl, setImageUrl] = useState<string | null>(product?.imageUrl ?? null)
   const [modifiers, setModifiers] = useState<string[]>(product?.quickModifiers ?? [])
   const [newModText, setNewModText] = useState('')
@@ -146,6 +154,16 @@ export function ProductFormModal({
       nextErrors.sortOrder = 'Sıra için 0 veya daha büyük bir tam sayı yazın.'
     }
 
+    const stockQuantity = parseSortOrderInput(stockQtyText)
+    if (trackStock && stockQuantity === null) {
+      nextErrors.stockQuantity = 'Stok adedi için 0 veya daha büyük bir tam sayı yazın.'
+    }
+
+    const lowStockThreshold = parseSortOrderInput(lowThresholdText)
+    if (trackStock && lowStockThreshold === null) {
+      nextErrors.lowStockThreshold = 'Uyarı limiti için 0 veya daha büyük bir tam sayı yazın.'
+    }
+
     setErrors(nextErrors)
     if (Object.keys(nextErrors).length > 0 || price === null || sortOrder === null) return
 
@@ -161,6 +179,10 @@ export function ProductFormModal({
         sortOrder,
         availabilityStatus: product?.availabilityStatus ?? 'ACTIVE',
         quickModifiers: modifiers,
+        trackStock,
+        stockQuantity: trackStock ? (stockQuantity ?? 0) : 0,
+        lowStockThreshold: trackStock ? (lowStockThreshold ?? 5) : 5,
+        stockRestockRule: restockRule,
       }
       if (product) payload.id = product.id
 
@@ -420,6 +442,87 @@ export function ProductFormModal({
                   </button>
                 </div>
               </div>
+            </div>
+          </div>
+
+          <div className="col-12">
+            <div className="p-3 border rounded-3 bg-light">
+              <div className="form-check form-switch mb-2">
+                <input
+                  id="product-track-stock"
+                  type="checkbox"
+                  role="switch"
+                  className="form-check-input"
+                  checked={trackStock}
+                  onChange={(event) => setTrackStock(event.target.checked)}
+                />
+                <label className="form-check-label fw-semibold" htmlFor="product-track-stock">
+                  📦 Stok Takibi Yap (0 olunca otomatik Tükendi olsun)
+                </label>
+              </div>
+              <div className="form-text mb-2">
+                Açıldığında siparişlerde stok otomatik düşer, stok 0 olunca ürün otomatik olarak satışa kapanır.
+              </div>
+
+              {trackStock ? (
+                <div className="row g-2 mt-1">
+                  <div className="col-12 col-sm-4">
+                    <label htmlFor="product-stock-qty" className="form-label small fw-semibold">
+                      Mevcut Stok (Adet)
+                    </label>
+                    <input
+                      id="product-stock-qty"
+                      type="number"
+                      min={0}
+                      step={1}
+                      inputMode="numeric"
+                      className={`form-control form-control-sm${errors.stockQuantity ? ' is-invalid' : ''}`}
+                      value={stockQtyText}
+                      onChange={(event) => setStockQtyText(event.target.value)}
+                    />
+                    {errors.stockQuantity ? (
+                      <div className="invalid-feedback d-block">{errors.stockQuantity}</div>
+                    ) : null}
+                  </div>
+
+                  <div className="col-12 col-sm-4">
+                    <label htmlFor="product-low-threshold" className="form-label small fw-semibold">
+                      Stok Uyarı Limiti
+                    </label>
+                    <input
+                      id="product-low-threshold"
+                      type="number"
+                      min={0}
+                      step={1}
+                      inputMode="numeric"
+                      className={`form-control form-control-sm${errors.lowStockThreshold ? ' is-invalid' : ''}`}
+                      value={lowThresholdText}
+                      onChange={(event) => setLowThresholdText(event.target.value)}
+                    />
+                    {errors.lowStockThreshold ? (
+                      <div className="invalid-feedback d-block">{errors.lowStockThreshold}</div>
+                    ) : (
+                      <div className="form-text">Menü ve kasada "Son X adet" görünür.</div>
+                    )}
+                  </div>
+
+                  <div className="col-12 col-sm-4">
+                    <label htmlFor="product-restock-rule" className="form-label small fw-semibold">
+                      İptalde Geri Ekleme Kuralı
+                    </label>
+                    <select
+                      id="product-restock-rule"
+                      className="form-select form-select-sm"
+                      value={restockRule}
+                      onChange={(event) => setRestockRule(event.target.value as StockRestockRule)}
+                    >
+                      <option value="ALWAYS">Her zaman ekle</option>
+                      <option value="IF_NOT_PREPARING">Hazırlık başladıysa ekleme</option>
+                      <option value="MANAGER_DECIDES">Yönetici karar versin</option>
+                    </select>
+                  </div>
+                </div>
+              ) : null}
             </div>
           </div>
 

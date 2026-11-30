@@ -2,10 +2,12 @@ import { useCallback, useState } from 'react'
 import { ConfirmDialog, ReasonDialog } from '../../components/Dialogs'
 import { EmptyState, ErrorAlert, LoadingBlock } from '../../components/Feedback'
 import { AvailabilityBadge } from '../../components/StatusBadge'
+import { StockManagementModal } from '../../components/StockManagementModal'
 import { staffAdminApi } from '../../lib/api'
 import { toUserMessage } from '../../lib/errors'
 import { formatMoney } from '../../lib/format'
 import { usePolling } from '../../lib/polling'
+import { getLowStockCount } from '../../lib/stock'
 import type { AdminCategory, AdminProduct } from '../../types/domain'
 import { CategoryFormModal } from './catalog/CategoryFormModal'
 import { ProductFormModal } from './catalog/ProductFormModal'
@@ -14,6 +16,7 @@ type CatalogDialog =
   | { kind: 'none' }
   | { kind: 'category-form'; category: AdminCategory | null }
   | { kind: 'product-form'; product: AdminProduct | null }
+  | { kind: 'stock'; productId: string | null }
   | { kind: 'category-archive'; category: AdminCategory }
   | { kind: 'product-close'; product: AdminProduct }
   | { kind: 'product-open'; product: AdminProduct }
@@ -343,19 +346,28 @@ export function CatalogTab({ token }: { token: string }) {
                   {products.length} ürün listeleniyor. Durum değişiklikleri menüye anında yansır.
                 </p>
               </div>
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => openDialog({ kind: 'product-form', product: null })}
-                disabled={!canCreateProduct}
-                title={
-                  canCreateProduct
-                    ? undefined
-                    : 'Yeni ürün eklemek için önce arşivde olmayan bir kategori oluşturun.'
-                }
-              >
-                + Yeni ürün
-              </button>
+              <div className="d-flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  className="btn btn-outline-primary"
+                  onClick={() => openDialog({ kind: 'stock', productId: null })}
+                >
+                  📦 Stok Hareketleri
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => openDialog({ kind: 'product-form', product: null })}
+                  disabled={!canCreateProduct}
+                  title={
+                    canCreateProduct
+                      ? undefined
+                      : 'Yeni ürün eklemek için önce arşivde olmayan bir kategori oluşturun.'
+                  }
+                >
+                  + Yeni ürün
+                </button>
+              </div>
             </div>
 
             {!canCreateProduct && categories.length > 0 ? (
@@ -422,6 +434,7 @@ export function CatalogTab({ token }: { token: string }) {
                       <th scope="col">Ürün</th>
                       <th scope="col">Kategori</th>
                       <th scope="col">Fiyat</th>
+                      <th scope="col">Stok</th>
                       <th scope="col">Durum</th>
                       <th scope="col">Sıra</th>
                       <th scope="col" className="text-end">
@@ -481,11 +494,48 @@ export function CatalogTab({ token }: { token: string }) {
                         <td>{product.categoryName}</td>
                         <td className="text-tabular text-nowrap">{formatMoney(product.price)}</td>
                         <td>
+                          {!product.trackStock ? (
+                            <span className="small text-body-secondary">Takip kapalı</span>
+                          ) : product.stockQuantity <= 0 ? (
+                            <span className="badge text-bg-danger">0 adet (Tükendi)</span>
+                          ) : getLowStockCount(product) !== null ? (
+                            <div>
+                              <span className="badge text-bg-warning text-dark">
+                                Son {product.stockQuantity} adet
+                              </span>
+                              <div className="small text-body-secondary">
+                                Limit: ≤ {product.lowStockThreshold}
+                              </div>
+                            </div>
+                          ) : (
+                            <div>
+                              <span className="fw-semibold text-tabular">{product.stockQuantity} adet</span>
+                              <div className="small text-body-secondary">
+                                Uyarı: ≤ {product.lowStockThreshold}
+                              </div>
+                            </div>
+                          )}
+                        </td>
+                        <td>
                           <AvailabilityBadge status={product.availabilityStatus} />
+                          {product.availabilityStatus === 'CLOSED' ? (
+                            <div className="small text-body-secondary mt-1">
+                              {product.autoClosedByStock ? 'Otomatik (Stok 0)' : 'Manuel'}
+                            </div>
+                          ) : null}
                         </td>
                         <td className="text-tabular">{product.sortOrder}</td>
                         <td className="text-end">
                           <div className="d-inline-flex flex-wrap gap-1 justify-content-end">
+                            {product.trackStock && product.availabilityStatus !== 'ARCHIVED' ? (
+                              <button
+                                type="button"
+                                className="btn btn-sm btn-outline-secondary"
+                                onClick={() => openDialog({ kind: 'stock', productId: product.id })}
+                              >
+                                Stok
+                              </button>
+                            ) : null}
                             <button
                               type="button"
                               className="btn btn-sm btn-outline-primary"
@@ -569,6 +619,14 @@ export function CatalogTab({ token }: { token: string }) {
           onClose={() => setDialog({ kind: 'none' })}
         />
       ) : null}
+
+      <StockManagementModal
+        open={dialog.kind === 'stock'}
+        token={token}
+        initialProductId={dialog.kind === 'stock' ? dialog.productId : null}
+        onChanged={refreshAll}
+        onClose={() => setDialog({ kind: 'none' })}
+      />
 
       {dialog.kind === 'category-archive' ? (
         <ConfirmDialog

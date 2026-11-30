@@ -6,6 +6,7 @@ import { toUserMessage } from '../../../lib/errors'
 import { formatMoney, parseMoneyInput } from '../../../lib/format'
 import type { PaymentMethod, StaffOrder } from '../../../types/domain'
 import { toMoneyInput } from './orderUtils'
+import { RestockDecisionList } from './RestockDecisionList'
 
 interface RefundOrderModalProps {
   order: StaffOrder
@@ -18,11 +19,13 @@ export function RefundOrderModal({ order, token, onClose, onSuccess }: RefundOrd
   const [method, setMethod] = useState<PaymentMethod>('CASH')
   const [amountInput, setAmountInput] = useState(() => toMoneyInput(order.paidAmount))
   const [reason, setReason] = useState('')
+  const [restockIds, setRestockIds] = useState<string[]>([])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   const amount = parseMoneyInput(amountInput)
   const amountValid = amount > 0 && amount <= order.paidAmount + 0.005
+  const isFullRefund = amount >= order.paidAmount - 0.005
   const reasonValid = reason.trim().length >= 3
   const valid = amountValid && reasonValid && !busy
 
@@ -31,7 +34,14 @@ export function RefundOrderModal({ order, token, onClose, onSuccess }: RefundOrd
     setBusy(true)
     setError(null)
     try {
-      await staffOrderApi.refund(token, order.id, method, amount, reason.trim())
+      await staffOrderApi.refund(
+        token,
+        order.id,
+        method,
+        amount,
+        reason.trim(),
+        isFullRefund && order.status !== 'CANCELLED' ? restockIds : undefined,
+      )
       onSuccess(amount)
     } catch (cause) {
       setError(toUserMessage(cause))
@@ -127,6 +137,17 @@ export function RefundOrderModal({ order, token, onClose, onSuccess }: RefundOrd
           <div className="form-text text-danger">En az 3 karakter yazın.</div>
         ) : null}
       </div>
+
+      {isFullRefund && order.status !== 'CANCELLED' ? (
+        <div className="mt-3">
+          <RestockDecisionList
+            token={token}
+            order={order}
+            selectedIds={restockIds}
+            onChange={setRestockIds}
+          />
+        </div>
+      ) : null}
     </Modal>
   )
 }

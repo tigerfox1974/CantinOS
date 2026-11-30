@@ -1,11 +1,12 @@
 import { useState, type ReactNode } from 'react'
 import { ConfirmDialog } from '../../components/Dialogs'
 import { ErrorAlert, LoadingBlock } from '../../components/Feedback'
-import { staffAdminApi } from '../../lib/api'
+import { staffAdminApi, staffStockApi } from '../../lib/api'
 import { toUserMessage } from '../../lib/errors'
 import { formatDuration, formatMoney, formatTime } from '../../lib/format'
 import { usePolling } from '../../lib/polling'
-import type { DailySummary } from '../../types/domain'
+import { getLowStockCount } from '../../lib/stock'
+import type { DailySummary, StockProductSummary } from '../../types/domain'
 
 type StatTone = 'alert' | 'ok'
 
@@ -58,6 +59,10 @@ export function OverviewTab({ token }: { token: string }) {
     () => staffAdminApi.dailySummary(token),
     { enabled: Boolean(token) },
   )
+  const stockPoll = usePolling<StockProductSummary[]>(
+    () => staffStockApi.listProducts(token),
+    { enabled: Boolean(token) },
+  )
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [toggling, setToggling] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
@@ -71,6 +76,9 @@ export function OverviewTab({ token }: { token: string }) {
   }
 
   const online = data.onlineOrderingEnabled
+  const trackedProducts = (stockPoll.data ?? []).filter((p) => p.trackStock)
+  const depletedProducts = trackedProducts.filter((p) => p.stockQuantity <= 0)
+  const lowProducts = trackedProducts.filter((p) => getLowStockCount(p) !== null)
 
   const handleToggleOnline = async () => {
     setToggling(true)
@@ -100,6 +108,27 @@ export function OverviewTab({ token }: { token: string }) {
         <div className="alert alert-danger" role="alert">
           <strong>{data.openProblems} açık sorun</strong> bildirimi var. Ayrıntılar için Siparişler sekmesine
           bakın.
+        </div>
+      ) : null}
+
+      {depletedProducts.length > 0 || lowProducts.length > 0 ? (
+        <div
+          className={`alert ${depletedProducts.length > 0 ? 'alert-warning' : 'alert-info'} small`}
+          role="status"
+        >
+          <div className="fw-semibold mb-1">📦 Stok Uyarıları</div>
+          {depletedProducts.length > 0 ? (
+            <div>
+              <strong>Tükenen (0 adet):</strong>{' '}
+              {depletedProducts.map((p) => p.name).join(', ')}
+            </div>
+          ) : null}
+          {lowProducts.length > 0 ? (
+            <div>
+              <strong>Kritik stok:</strong>{' '}
+              {lowProducts.map((p) => `${p.name} (Son ${p.stockQuantity} adet)`).join(', ')}
+            </div>
+          ) : null}
         </div>
       ) : null}
 

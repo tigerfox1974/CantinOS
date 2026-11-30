@@ -285,6 +285,73 @@ begin
     raise exception 'KABUL BAŞARISIZ: süresi dolan takip bağlantısı kapanmadı.';
   end if;
 
+  ------------------------------------------------------------------
+  -- 11) Stok takibi, uyarı limiti, otomatik tükenme ve iade kuralları
+  ------------------------------------------------------------------
+  declare
+    v_p_stock uuid;
+    v_stk_order jsonb;
+    v_stk_order_id uuid;
+  begin
+    v_p_stock := (public.staff_save_product(
+      v_manager,
+      jsonb_build_object(
+        'categoryId', v_cat_id,
+        'name', 'Kabul Stoklu Ürün',
+        'price', 20,
+        'trackStock', true,
+        'stockQuantity', 2,
+        'lowStockThreshold', 2,
+        'stockRestockRule', 'IF_NOT_PREPARING'
+      )
+    ) ->> 'id')::uuid;
+
+    -- Yetersiz stok reddedilmeli
+    begin
+      perform public.staff_create_cashier_order(
+        v_cashier, jsonb_build_array(jsonb_build_object('productId', v_p_stock, 'quantity', 3)),
+        'CARD', null, null, null);
+      raise exception 'KABUL BAŞARISIZ: stok üstü satış engellenmedi.';
+    exception
+      when others then
+        if sqlerrm like 'KABUL BAŞARISIZ%' then raise; end if;
+    end;
+
+    -- Son 2 adedi sat -> otomatik CLOSED/Tükendi olmalı
+    v_stk_order := public.staff_create_cashier_order(
+      v_cashier, jsonb_build_array(jsonb_build_object('productId', v_p_stock, 'quantity', 2)),
+      'CARD', null, null, null);
+    v_stk_order_id := (v_stk_order ->> 'orderId')::uuid;
+
+    if not exists (
+      select 1 from public.products
+       where id = v_p_stock
+         and stock_quantity = 0
+         and availability_status = 'CLOSED'
+         and auto_closed_by_stock = true
+    ) then
+      raise exception 'KABUL BAŞARISIZ: stok 0 olunca ürün otomatik Tükendi olmadı.';
+    end if;
+
+    -- NEW aşamasında iptal -> IF_NOT_PREPARING kuralıyla stoğa geri eklenmeli ve otomatik ACTIVE açılmalı
+    perform public.staff_cancel_order(v_manager, v_stk_order_id, 'Stok iade testi');
+    if not exists (
+      select 1 from public.products
+       where id = v_p_stock
+         and stock_quantity = 2
+         and availability_status = 'ACTIVE'
+         and auto_closed_by_stock = false
+    ) then
+      raise exception 'KABUL BAŞARISIZ: iptal sonrası stok geri eklenip ürün otomatik açılmadı.';
+    end if;
+
+    -- Kasiyer stok hareketi girebilmeli
+    perform public.staff_adjust_stock(v_cashier, v_p_stock, 'RESTOCK', 5, 'Teslimat');
+    if (select stock_quantity from public.products where id = v_p_stock) <> 7 then
+      raise exception 'KABUL BAŞARISIZ: kasiyer stok teslimatı eklemedi.';
+    end if;
+  end;
+
   raise notice 'TÜM SQL KABUL SENARYOLARI GEÇTİ.';
 end $$;
 

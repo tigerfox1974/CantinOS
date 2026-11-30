@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { publicApi, staffAuthApi, staffOrderApi } from './api'
+import { publicApi, staffAdminApi, staffAuthApi, staffOrderApi, staffStockApi } from './api'
 import { resetDemoStore } from './mock-rpc'
 
 describe('yerel mock rpc motoru', () => {
@@ -96,5 +96,97 @@ describe('yerel mock rpc motoru', () => {
 
     const displayOrders = await publicApi.displayOrders()
     expect(displayOrders.some((d) => d.orderNumber === created.orderNumber && d.status === 'PREPARING')).toBe(true)
+  })
+
+  it('stok 0 olunca ürünü otomatik Tükendi yapar, stok üstü siparişi engeller ve teslimatta yeniden açar', async () => {
+    const manager = await staffAuthApi.login('yonetici@cantinos.demo', 'Yonetici123!')
+    const cashier = await staffAuthApi.login('kasa@cantinos.demo', 'Kasa123!')
+
+    // Poğaça başlangıçta 3 adet, uyarı limiti 5
+    const menuBefore = await publicApi.getMenu()
+    const pogaca = menuBefore.categories.flatMap((c) => c.products).find((p) => p.name === 'Poğaça')!
+    expect(pogaca.trackStock).toBe(true)
+    expect(pogaca.stockQuantity).toBe(3)
+
+    // Stok üstü sipariş engellenir
+    await expect(
+      publicApi.createOnlineOrder({
+        customerName: 'Ali Stok',
+        customerPhone: '0555 111 2233',
+        delivery: { type: 'NOW' },
+        items: [{ productId: pogaca.id, quantity: 4 }],
+      }),
+    ).rejects.toThrow(/yeterli stok yok/i)
+
+    // Son 3 adedi kasadan sat -> otomatik CLOSED + 'Tükendi' olmalı
+    await staffOrderApi.createCashierOrder(cashier.token, {
+      paymentMethod: 'CARD',
+      items: [{ productId: pogaca.id, quantity: 3 }],
+    })
+
+    const menuAfterEmpty = await publicApi.getMenu()
+    const pogacaEmpty = menuAfterEmpty.categories.flatMap((c) => c.products).find((p) => p.id === pogaca.id)!
+    expect(pogacaEmpty.availabilityStatus).toBe('CLOSED')
+    expect(pogacaEmpty.availabilityNote).toBe('Tükendi')
+    expect(pogacaEmpty.stockQuantity).toBe(0)
+
+    // Kasiyer +12 teslimat ekleyince otomatik yeniden ACTIVE açılır
+    await staffStockApi.adjust(cashier.token, pogaca.id, 'RESTOCK', 12, 'Sabah teslimatı')
+    const menuAfterRestock = await publicApi.getMenu()
+    const pogacaReopened = menuAfterRestock.categories.flatMap((c) => c.products).find((p) => p.id === pogaca.id)!
+    expect(pogacaReopened.availabilityStatus).toBe('ACTIVE')
+    expect(pogacaReopened.stockQuantity).toBe(12)
+
+    // Yönetici manuel kapattıysa stok eklense bile kapalı kalır
+    await staffAdminApi.setProductAvailability(manager.token, pogaca.id, 'CLOSED', 'Bakım', true)
+    await staffStockApi.adjust(cashier.token, pogaca.id, 'RESTOCK', 5, 'Ek teslimat')
+    const adminProducts = await staffAdminApi.adminProducts(manager.token)
+    const pogacaAdmin = adminProducts.find((p) => p.id === pogaca.id)!
+    expect(pogacaAdmin.availabilityStatus).toBe('CLOSED')
+    expect(pogacaAdmin.stockQuantity).toBe(17)
+  })
+
+  it('iptal ve iadede 3 stok geri ekleme kuralını doğru uygular', async () => {
+    const manager = await staffAuthApi.login('yonetici@cantinos.demo', 'Yonetici123!')
+    const kitchen = await staffAuthApi.login('mutfak@cantinos.demo', 'Mutfak123!')
+    const cashier = await staffAuthApi.login('kasa@cantinos.demo', 'Kasa123!')
+
+    const prods = await staffAdminApi.adminProducts(manager.token)
+    const ayran = prods.find((p) => p.name === 'Ayran')! // ALWAYS
+    const tost = prods.find((p) => p.name === 'Kaşarlı Tost')! // IF_NOT_PREPARING
+    const ton = prods.find((p) => p.name === 'Ton Balıklı Sandviç')! // MANAGER_DECIDES
+
+    const order = await publicApi.createOnlineOrder({
+      customerName: 'İade Test',
+      customerPhone: '0555 222 3344',
+      delivery: { type: 'NOW' },
+      items: [
+        { productId: ayran.id, quantity: 2 },
+        { productId: tost.id, quantity: 1 },
+        { productId: ton.id, quantity: 1 },
+      ],
+    })
+
+    // Mutfak siparişi PREPARING aşamasına geçirsin
+    await staffOrderApi.setStatus(kitchen.token, order.orderId, 'PREPARING')
+
+    // Kasa ödeme alsın (tam iade senaryosu için)
+    const orders = await staffOrderApi.list(cashier.token)
+    const target = orders.find((o) => o.id === order.orderId)!
+    await staffOrderApi.takePayment(cashier.token, target.id, 'CARD')
+
+    // Yönetici Ton Balıklı Sandviç seçilmeden iptal ederse:
+    // Ayran (ALWAYS) +2 döner, Tost (IF_NOT_PREPARING, PREPARING olduğu için) dönmez, Ton (MANAGER_DECIDES, seçilmediği için) dönmez
+    await staffOrderApi.cancel(manager.token, target.id, 'Müşteri vazgeçti', [])
+
+    const afterCancel = await staffAdminApi.adminProducts(manager.token)
+    expect(afterCancel.find((p) => p.id === ayran.id)!.stockQuantity).toBe(ayran.stockQuantity)
+    expect(afterCancel.find((p) => p.id === tost.id)!.stockQuantity).toBe(tost.stockQuantity - 1)
+    expect(afterCancel.find((p) => p.id === ton.id)!.stockQuantity).toBe(ton.stockQuantity - 1)
+
+    // İptal edilmiş siparişe sonradan iade yapılınca stok ikinci kez geri eklenmez
+    await staffOrderApi.refund(manager.token, target.id, 'CARD', target.totalAmount, 'İade tamamlandı')
+    const afterRefund = await staffAdminApi.adminProducts(manager.token)
+    expect(afterRefund.find((p) => p.id === ayran.id)!.stockQuantity).toBe(ayran.stockQuantity)
   })
 })

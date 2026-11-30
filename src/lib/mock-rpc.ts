@@ -20,6 +20,10 @@ import type {
   PublicMenu,
   StaffOrder,
   StaffSessionInfo,
+  StockMovement,
+  StockMovementType,
+  StockProductSummary,
+  StockRestockRule,
   TrackingOrder,
   TrackResult,
 } from '../types/domain'
@@ -44,6 +48,7 @@ interface MockStore {
   orders: StaffOrder[]
   trackingTokens: Record<string, string>
   cashClosings: CashClosing[]
+  stockMovements: StockMovement[]
   kitchenWarningMinutes: number
   kitchenLateMinutes: number
   onlineOrderingEnabled: boolean
@@ -62,11 +67,12 @@ function loadInitialStore(): MockStore {
     staffAccounts: INITIAL_STAFF_ACCOUNTS,
     sessions: {},
     categories: INITIAL_CATEGORIES,
-    products: INITIAL_PRODUCTS,
+    products: INITIAL_PRODUCTS.map((p) => ({ ...p })),
     deliverySlots: INITIAL_DELIVERY_SLOTS,
     orders: initialOrders,
     trackingTokens: tokens,
     cashClosings: [],
+    stockMovements: [],
     kitchenWarningMinutes: 5,
     kitchenLateMinutes: 10,
     onlineOrderingEnabled: true,
@@ -114,6 +120,18 @@ function getStore(): MockStore {
         memoryStore = JSON.parse(raw) as MockStore
         // Personel hesaplarını her zaman güncel kod tanımlarıyla eşitle
         memoryStore.staffAccounts = INITIAL_STAFF_ACCOUNTS
+        memoryStore.stockMovements = memoryStore.stockMovements ?? []
+        memoryStore.products = (memoryStore.products ?? []).map((p) => {
+          const fallback = INITIAL_PRODUCTS.find((ip) => ip.id === p.id)
+          return {
+            ...p,
+            trackStock: p.trackStock ?? fallback?.trackStock ?? false,
+            stockQuantity: p.stockQuantity ?? fallback?.stockQuantity ?? 0,
+            lowStockThreshold: p.lowStockThreshold ?? fallback?.lowStockThreshold ?? 5,
+            stockRestockRule: p.stockRestockRule ?? fallback?.stockRestockRule ?? 'ALWAYS',
+            autoClosedByStock: p.autoClosedByStock ?? false,
+          }
+        })
         return memoryStore
       }
     }
@@ -157,6 +175,119 @@ function resolveStaff(token: string): MockStaffAccount {
   return staff
 }
 
+function aggregateItemQuantities(items: Array<{ productId: string; quantity: number }>): Map<string, number> {
+  const map = new Map<string, number>()
+  for (const item of items) {
+    const qty = Math.max(1, Math.min(50, Math.trunc(item.quantity)))
+    map.set(item.productId, (map.get(item.productId) ?? 0) + qty)
+  }
+  return map
+}
+
+function applyStockDelta(
+  store: MockStore,
+  product: AdminProduct,
+  delta: number,
+  movementType: StockMovementType,
+  options: {
+    orderId?: string | null
+    orderNumber?: number | null
+    note?: string | null
+    staffName?: string | null
+    nowIso: string
+  },
+): void {
+  if (!product.trackStock) return
+
+  const before = product.stockQuantity
+  const after = before + delta
+  if (after < 0) {
+    throw new AppError(`${product.name} için yeterli stok yok (kalan: ${before} adet).`)
+  }
+  if (delta === 0 && movementType !== 'MANUAL_ZERO') return
+
+  store.stockMovements.unshift({
+    id: `sm-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    productId: product.id,
+    productName: product.name,
+    movementType,
+    delta,
+    quantityBefore: before,
+    quantityAfter: after,
+    orderId: options.orderId ?? null,
+    orderNumber: options.orderNumber ?? null,
+    note: options.note?.trim() || null,
+    staffName: options.staffName ?? null,
+    createdAt: options.nowIso,
+  })
+
+  product.stockQuantity = after
+  if (after === 0 && product.availabilityStatus === 'ACTIVE') {
+    product.availabilityStatus = 'CLOSED'
+    product.availabilityNote = 'Tükendi'
+    product.availabilityNotePublic = true
+    product.autoClosedByStock = true
+  } else if (after > 0 && product.availabilityStatus === 'CLOSED' && product.autoClosedByStock) {
+    product.availabilityStatus = 'ACTIVE'
+    product.availabilityNote = null
+    product.availabilityNotePublic = true
+    product.autoClosedByStock = false
+  }
+}
+
+function assertStockAvailable(store: MockStore, qtyMap: Map<string, number>): void {
+  for (const [productId, neededQty] of qtyMap.entries()) {
+    const product = store.products.find((p) => p.id === productId)
+    if (!product) throw new AppError('Ürün bulunamadı.')
+    if (product.trackStock && product.stockQuantity < neededQty) {
+      throw new AppError(`${product.name} için yeterli stok yok (kalan: ${product.stockQuantity} adet).`)
+    }
+  }
+}
+
+function returnOrderStock(
+  store: MockStore,
+  order: StaffOrder,
+  previousStatus: OrderStatus,
+  movementType: 'ORDER_CANCEL_RETURN' | 'ORDER_REFUND_RETURN',
+  restockProductIds: string[] | null | undefined,
+  note: string,
+  staffName: string,
+  nowIso: string,
+): void {
+  const alreadyReturned = store.stockMovements.some(
+    (m) =>
+      m.orderId === order.id &&
+      (m.movementType === 'ORDER_CANCEL_RETURN' || m.movementType === 'ORDER_REFUND_RETURN'),
+  )
+  if (alreadyReturned) return
+
+  const qtyMap = aggregateItemQuantities(order.items)
+  for (const [productId, qty] of qtyMap.entries()) {
+    const product = store.products.find((p) => p.id === productId)
+    if (!product || !product.trackStock) continue
+
+    let shouldReturn = false
+    if (product.stockRestockRule === 'ALWAYS') {
+      shouldReturn = true
+    } else if (product.stockRestockRule === 'IF_NOT_PREPARING') {
+      shouldReturn = previousStatus === 'NEW'
+    } else if (product.stockRestockRule === 'MANAGER_DECIDES') {
+      shouldReturn = Array.isArray(restockProductIds) && restockProductIds.includes(productId)
+    }
+
+    if (shouldReturn && qty > 0) {
+      applyStockDelta(store, product, qty, movementType, {
+        orderId: order.id,
+        orderNumber: order.orderNumber,
+        note,
+        staffName,
+        nowIso,
+      })
+    }
+  }
+}
+
 export async function mockRpc<T>(name: string, params: Record<string, unknown> = {}): Promise<T> {
   const store = getStore()
   const now = new Date()
@@ -185,6 +316,9 @@ export async function mockRpc<T>(name: string, params: Record<string, unknown> =
                   ? p.availabilityNote
                   : null,
               quickModifiers: p.quickModifiers ?? [],
+              trackStock: p.trackStock,
+              stockQuantity: p.trackStock ? p.stockQuantity : null,
+              lowStockThreshold: p.trackStock ? p.lowStockThreshold : null,
             }))
 
           return {
@@ -258,6 +392,9 @@ export async function mockRpc<T>(name: string, params: Record<string, unknown> =
         }
       })
 
+      const qtyMap = aggregateItemQuantities(items)
+      assertStockAvailable(store, qtyMap)
+
       let deliveryLabel = 'Hemen / İlk Fırsatta'
       let targetDeliveryAt = new Date(now.getTime() + 15 * 60 * 1000).toISOString()
 
@@ -272,6 +409,16 @@ export async function mockRpc<T>(name: string, params: Record<string, unknown> =
       const orderNumber = store.nextOrderNumber++
       const orderId = `order-${Date.now()}-${orderNumber}`
       const trackingToken = Math.random().toString(36).substring(2, 10) + Math.random().toString(36).substring(2, 10)
+
+      for (const [productId, neededQty] of qtyMap.entries()) {
+        const product = store.products.find((p) => p.id === productId)!
+        applyStockDelta(store, product, -neededQty, 'ORDER_RESERVE', {
+          orderId,
+          orderNumber,
+          note: `Online sipariş #${orderNumber}`,
+          nowIso: now.toISOString(),
+        })
+      }
 
       const order: StaffOrder = {
         id: orderId,
@@ -480,7 +627,10 @@ export async function mockRpc<T>(name: string, params: Record<string, unknown> =
       let totalAmount = 0
       const items = rawItems.map((item) => {
         const product = store.products.find((p) => p.id === item.productId)
-        if (!product) throw new AppError('Ürün bulunamadı.')
+        if (!product || product.availabilityStatus === 'ARCHIVED') throw new AppError('Ürün bulunamadı.')
+        if (product.availabilityStatus !== 'ACTIVE') {
+          throw new AppError(`${product.name} şu anda satışta değil.`)
+        }
         const unitPrice = product.price
         const quantity = Math.max(1, Math.min(50, Math.trunc(item.quantity)))
         const lineTotal = Math.round(unitPrice * quantity * 100) / 100
@@ -498,6 +648,9 @@ export async function mockRpc<T>(name: string, params: Record<string, unknown> =
 
       totalAmount = Math.round(totalAmount * 100) / 100
 
+      const qtyMap = aggregateItemQuantities(items)
+      assertStockAvailable(store, qtyMap)
+
       if (paymentMethod === 'CASH' && receivedAmount < totalAmount) {
         throw new AppError('Alınan nakit para toplam tutardan az olamaz.')
       }
@@ -507,6 +660,17 @@ export async function mockRpc<T>(name: string, params: Record<string, unknown> =
 
       const orderNumber = store.nextOrderNumber++
       const orderId = `order-${Date.now()}-${orderNumber}`
+
+      for (const [productId, neededQty] of qtyMap.entries()) {
+        const product = store.products.find((p) => p.id === productId)!
+        applyStockDelta(store, product, -neededQty, 'ORDER_RESERVE', {
+          orderId,
+          orderNumber,
+          note: `Kasa siparişi #${orderNumber}`,
+          staffName: staff.displayName,
+          nowIso: now.toISOString(),
+        })
+      }
 
       const payment: PaymentRecord = {
         id: `pay-${Date.now()}`,
@@ -625,74 +789,183 @@ export async function mockRpc<T>(name: string, params: Record<string, unknown> =
 
     case 'staff_refund_order': {
       const staff = resolveStaff(String(params.p_token || ''))
+      if (staff.role !== 'MANAGER') {
+        throw new AppError('Bu işlem için yönetici yetkisi gerekir.')
+      }
       const orderId = String(params.p_order_id || '')
-      const reason = String(params.p_reason || '')
+      const reason = String(params.p_reason || '').trim()
       const method = params.p_method as PaymentMethod
       const amount = Number(params.p_amount)
+      const restockProductIds = (params.p_restock_product_ids as string[] | null | undefined) ?? null
 
       const order = store.orders.find((o) => o.id === orderId)
       if (!order) throw new AppError('Sipariş bulunamadı.')
+      if (!reason) throw new AppError('İade nedeni zorunludur.')
+      if (amount <= 0 || amount > order.paidAmount + 0.005) {
+        throw new AppError('İade tutarı geçersiz.')
+      }
 
-      order.paymentStatus = 'REFUNDED'
+      const remaining = Math.round((order.paidAmount - amount) * 100) / 100
+      order.paidAmount = Math.max(0, remaining)
+      if (order.status === 'CANCELLED') {
+        order.paymentStatus = remaining <= 0.005 ? 'REFUNDED' : 'REFUND_PENDING'
+      } else if (remaining <= 0.005) {
+        order.paymentStatus = 'REFUNDED'
+      } else if (remaining >= order.totalAmount - 0.005) {
+        order.paymentStatus = 'PAID'
+      } else {
+        order.paymentStatus = 'REFUND_PENDING'
+      }
+
       order.payments.push({
         id: `ref-${Date.now()}`,
         paymentType: 'REFUND',
         paymentMethod: method,
-        amount: -Math.abs(amount),
+        amount: Math.abs(amount),
         receivedAmount: null,
         changeAmount: null,
         createdAt: now.toISOString(),
         createdByName: staff.displayName,
         note: reason,
       })
+
+      if (remaining <= 0.005 && order.status !== 'CANCELLED') {
+        returnOrderStock(
+          store,
+          order,
+          order.status,
+          'ORDER_REFUND_RETURN',
+          restockProductIds,
+          `Sipariş iadesi #${order.orderNumber} (${reason})`,
+          staff.displayName,
+          now.toISOString(),
+        )
+      }
+
       order.updatedAt = now.toISOString()
       persistStore()
       return true as T
     }
 
     case 'staff_cancel_order': {
-      resolveStaff(String(params.p_token || ''))
+      const staff = resolveStaff(String(params.p_token || ''))
+      if (staff.role !== 'MANAGER') {
+        throw new AppError('Bu işlem için yönetici yetkisi gerekir.')
+      }
       const orderId = String(params.p_order_id || '')
-      const reason = String(params.p_reason || '')
+      const reason = String(params.p_reason || '').trim()
+      const restockProductIds = (params.p_restock_product_ids as string[] | null | undefined) ?? null
 
       const order = store.orders.find((o) => o.id === orderId)
       if (!order) throw new AppError('Sipariş bulunamadı.')
+      if (order.status === 'DELIVERED') throw new AppError('Teslim edilmiş sipariş iptal edilemez.')
+      if (order.status === 'CANCELLED') throw new AppError('Bu sipariş zaten iptal edilmiş.')
+      if (!reason) throw new AppError('İptal nedeni zorunludur.')
 
+      const prevStatus = order.status
       order.status = 'CANCELLED'
+      if (order.paidAmount > 0.005) {
+        order.paymentStatus = 'REFUND_PENDING'
+      }
       order.cancellationReason = reason
       order.updatedAt = now.toISOString()
+
+      returnOrderStock(
+        store,
+        order,
+        prevStatus,
+        'ORDER_CANCEL_RETURN',
+        restockProductIds,
+        `Sipariş iptali #${order.orderNumber} (${reason})`,
+        staff.displayName,
+        now.toISOString(),
+      )
+
       persistStore()
       return true as T
     }
 
     case 'staff_adjust_order': {
-      resolveStaff(String(params.p_token || ''))
+      const staff = resolveStaff(String(params.p_token || ''))
+      if (staff.role !== 'MANAGER') {
+        throw new AppError('Bu işlem için yönetici yetkisi gerekir.')
+      }
       const orderId = String(params.p_order_id || '')
-      const rawItems = (params.p_items || []) as Array<{ productId: string; quantity: number }>
+      const reason = String(params.p_reason || '').trim()
+      const rawItems = (params.p_items || []) as Array<{
+        productId: string
+        quantity: number
+        lineNote?: string
+      }>
 
       const order = store.orders.find((o) => o.id === orderId)
       if (!order) throw new AppError('Sipariş bulunamadı.')
+      if (order.status === 'DELIVERED' || order.status === 'CANCELLED') {
+        throw new AppError('Kapanmış sipariş düzeltilemez.')
+      }
+      if (!reason) throw new AppError('Düzeltme nedeni zorunludur.')
+      if (rawItems.length === 0) throw new AppError('Sepetinizde en az bir ürün olmalıdır.')
+
+      const oldMap = aggregateItemQuantities(order.items)
+      const newMap = aggregateItemQuantities(rawItems)
+
+      for (const item of rawItems) {
+        const product = store.products.find((p) => p.id === item.productId)
+        if (!product || product.availabilityStatus === 'ARCHIVED') {
+          throw new AppError('Ürün bulunamadı veya satışta değil.')
+        }
+        const hadBefore = (oldMap.get(product.id) ?? 0) > 0
+        if (product.availabilityStatus === 'CLOSED' && !hadBefore) {
+          throw new AppError(`${product.name} şu anda satışta değil.`)
+        }
+      }
+
+      const deltaByProduct = new Map<string, number>()
+      for (const productId of new Set([...oldMap.keys(), ...newMap.keys()])) {
+        const oldQty = oldMap.get(productId) ?? 0
+        const newQty = newMap.get(productId) ?? 0
+        const delta = oldQty - newQty
+        if (delta !== 0) {
+          const product = store.products.find((p) => p.id === productId)
+          if (product && product.trackStock && product.stockQuantity + delta < 0) {
+            throw new AppError(`${product.name} için yeterli stok yok (kalan: ${product.stockQuantity} adet).`)
+          }
+          deltaByProduct.set(productId, delta)
+        }
+      }
+
+      for (const [productId, delta] of deltaByProduct.entries()) {
+        const product = store.products.find((p) => p.id === productId)
+        if (!product) continue
+        applyStockDelta(store, product, delta, delta < 0 ? 'ORDER_RESERVE' : 'ORDER_CANCEL_RETURN', {
+          orderId: order.id,
+          orderNumber: order.orderNumber,
+          note: `Sipariş düzeltme #${order.orderNumber} (${reason})`,
+          staffName: staff.displayName,
+          nowIso: now.toISOString(),
+        })
+      }
 
       let total = 0
       order.items = rawItems.map((item) => {
-        const product = store.products.find((p) => p.id === item.productId)
-        if (!product) throw new AppError('Ürün bulunamadı.')
-        const lineTotal = Math.round(product.price * item.quantity * 100) / 100
+        const product = store.products.find((p) => p.id === item.productId)!
+        const quantity = Math.max(1, Math.min(50, Math.trunc(item.quantity)))
+        const lineTotal = Math.round(product.price * quantity * 100) / 100
         total += lineTotal
         return {
           productId: product.id,
           productName: product.name,
           categoryName: product.categoryName,
           unitPrice: product.price,
-          quantity: item.quantity,
-          lineNote: null,
+          quantity,
+          lineNote: item.lineNote ? item.lineNote.slice(0, 200) : null,
           lineTotal,
         }
       })
       order.totalAmount = Math.round(total * 100) / 100
       order.updatedAt = now.toISOString()
       persistStore()
-      return true as T
+      return { totalAmount: order.totalAmount } as T
     }
 
     case 'staff_report_problem': {
@@ -971,11 +1244,17 @@ export async function mockRpc<T>(name: string, params: Record<string, unknown> =
 
     case 'staff_products_admin': {
       resolveStaff(String(params.p_token || ''))
-      return store.products as T
+      return store.products.map((p) => ({
+        ...p,
+        quickModifiers: p.quickModifiers ? [...p.quickModifiers] : [],
+      })) as T
     }
 
     case 'staff_save_product': {
-      resolveStaff(String(params.p_token || ''))
+      const staff = resolveStaff(String(params.p_token || ''))
+      if (staff.role !== 'MANAGER') {
+        throw new AppError('Bu işlem için yönetici yetkisi gerekir.')
+      }
       const p = params.p_product as ProductInput
 
       const category = store.categories.find((c) => c.id === p.categoryId)
@@ -984,6 +1263,17 @@ export async function mockRpc<T>(name: string, params: Record<string, unknown> =
       if (p.id) {
         const existing = store.products.find((prod) => prod.id === p.id)
         if (!existing) throw new AppError('Ürün bulunamadı.')
+
+        const prevQty = existing.stockQuantity
+        const nextTrack = p.trackStock !== undefined ? Boolean(p.trackStock) : existing.trackStock
+        const nextQty =
+          p.stockQuantity !== undefined ? Math.max(0, Math.trunc(p.stockQuantity)) : existing.stockQuantity
+        const nextThreshold =
+          p.lowStockThreshold !== undefined
+            ? Math.max(0, Math.trunc(p.lowStockThreshold))
+            : existing.lowStockThreshold
+        const nextRule: StockRestockRule = p.stockRestockRule ?? existing.stockRestockRule
+
         existing.categoryId = p.categoryId
         existing.categoryName = categoryName
         existing.name = p.name
@@ -991,13 +1281,77 @@ export async function mockRpc<T>(name: string, params: Record<string, unknown> =
         existing.price = p.price
         existing.sortOrder = p.sortOrder ?? 10
         if (p.imageUrl !== undefined) existing.imageUrl = p.imageUrl
-        if (p.availabilityStatus) existing.availabilityStatus = p.availabilityStatus
         if (p.quickModifiers !== undefined) existing.quickModifiers = p.quickModifiers
+
+        if (p.availabilityStatus) {
+          existing.availabilityStatus = p.availabilityStatus
+          if (p.availabilityStatus === 'ACTIVE') {
+            existing.availabilityNote = null
+            existing.autoClosedByStock = false
+          } else if (p.availabilityStatus === 'CLOSED') {
+            existing.autoClosedByStock = false
+          }
+        }
+
+        existing.trackStock = nextTrack
+        existing.stockQuantity = nextQty
+        existing.lowStockThreshold = nextThreshold
+        existing.stockRestockRule = nextRule
+
+        if (nextTrack && nextQty !== prevQty) {
+          store.stockMovements.unshift({
+            id: `sm-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+            productId: existing.id,
+            productName: existing.name,
+            movementType: 'COUNT_CORRECTION',
+            delta: nextQty - prevQty,
+            quantityBefore: prevQty,
+            quantityAfter: nextQty,
+            orderId: null,
+            orderNumber: null,
+            note: 'Ürün düzenlemeden stok güncellemesi',
+            staffName: staff.displayName,
+            createdAt: now.toISOString(),
+          })
+        }
+
+        if (nextTrack && nextQty === 0 && existing.availabilityStatus === 'ACTIVE') {
+          existing.availabilityStatus = 'CLOSED'
+          existing.availabilityNote = 'Tükendi'
+          existing.availabilityNotePublic = true
+          existing.autoClosedByStock = true
+        } else if (
+          ((nextTrack && nextQty > 0) || !nextTrack) &&
+          existing.availabilityStatus === 'CLOSED' &&
+          existing.autoClosedByStock
+        ) {
+          existing.availabilityStatus = 'ACTIVE'
+          existing.availabilityNote = null
+          existing.availabilityNotePublic = true
+          existing.autoClosedByStock = false
+        }
+
         persistStore()
         notifyLiveSync()
         return { id: existing.id } as T
       } else {
         const id = `prod-${Date.now()}`
+        const trackStock = Boolean(p.trackStock)
+        const stockQuantity = Math.max(0, Math.trunc(p.stockQuantity ?? 0))
+        const lowStockThreshold = Math.max(0, Math.trunc(p.lowStockThreshold ?? 5))
+        const stockRestockRule: StockRestockRule = p.stockRestockRule ?? 'ALWAYS'
+        let availabilityStatus: AvailabilityStatus = p.availabilityStatus ?? 'ACTIVE'
+        let availabilityNote: string | null = null
+        let availabilityNotePublic = false
+        let autoClosedByStock = false
+
+        if (trackStock && stockQuantity === 0 && availabilityStatus === 'ACTIVE') {
+          availabilityStatus = 'CLOSED'
+          availabilityNote = 'Tükendi'
+          availabilityNotePublic = true
+          autoClosedByStock = true
+        }
+
         const newProd: AdminProduct = {
           id,
           categoryId: p.categoryId,
@@ -1007,12 +1361,35 @@ export async function mockRpc<T>(name: string, params: Record<string, unknown> =
           price: p.price,
           imageUrl: p.imageUrl ?? null,
           sortOrder: p.sortOrder ?? 10,
-          availabilityStatus: p.availabilityStatus ?? 'ACTIVE',
-          availabilityNote: null,
-          availabilityNotePublic: false,
+          availabilityStatus,
+          availabilityNote,
+          availabilityNotePublic,
           quickModifiers: p.quickModifiers ?? [],
+          trackStock,
+          stockQuantity,
+          lowStockThreshold,
+          stockRestockRule,
+          autoClosedByStock,
         }
         store.products.push(newProd)
+
+        if (trackStock && stockQuantity > 0) {
+          store.stockMovements.unshift({
+            id: `sm-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+            productId: id,
+            productName: newProd.name,
+            movementType: 'RESTOCK',
+            delta: stockQuantity,
+            quantityBefore: 0,
+            quantityAfter: stockQuantity,
+            orderId: null,
+            orderNumber: null,
+            note: 'Başlangıç stoğu',
+            staffName: staff.displayName,
+            createdAt: now.toISOString(),
+          })
+        }
+
         persistStore()
         notifyLiveSync()
         return { id } as T
@@ -1020,7 +1397,10 @@ export async function mockRpc<T>(name: string, params: Record<string, unknown> =
     }
 
     case 'staff_set_product_availability': {
-      resolveStaff(String(params.p_token || ''))
+      const staff = resolveStaff(String(params.p_token || ''))
+      if (staff.role !== 'MANAGER') {
+        throw new AppError('Bu işlem için yönetici yetkisi gerekir.')
+      }
       const productId = String(params.p_product_id || '')
       const status = params.p_status as AvailabilityStatus
       const note = params.p_note ? String(params.p_note) : null
@@ -1029,11 +1409,131 @@ export async function mockRpc<T>(name: string, params: Record<string, unknown> =
       const prod = store.products.find((p) => p.id === productId)
       if (!prod) throw new AppError('Ürün bulunamadı.')
 
+      if (status === 'ACTIVE' && prod.trackStock && prod.stockQuantity <= 0) {
+        throw new AppError('Stoğu 0 olan ürün satışa açılmadan önce stok eklenmelidir.')
+      }
+
       prod.availabilityStatus = status
-      prod.availabilityNote = note
-      prod.availabilityNotePublic = notePublic
+      prod.availabilityNote = status === 'CLOSED' ? note : null
+      prod.availabilityNotePublic = status === 'CLOSED' ? notePublic : true
+      prod.autoClosedByStock = false
       persistStore()
       return true as T
+    }
+
+    case 'staff_stock_products': {
+      const staff = resolveStaff(String(params.p_token || ''))
+      if (staff.role !== 'CASHIER' && staff.role !== 'MANAGER') {
+        throw new AppError('Bu işlem için yetkiniz yok.')
+      }
+      const list: StockProductSummary[] = store.products
+        .filter((p) => p.availabilityStatus !== 'ARCHIVED')
+        .map((p) => ({
+          id: p.id,
+          categoryId: p.categoryId,
+          categoryName: p.categoryName,
+          name: p.name,
+          availabilityStatus: p.availabilityStatus,
+          availabilityNote: p.availabilityNote,
+          trackStock: p.trackStock,
+          stockQuantity: p.stockQuantity,
+          lowStockThreshold: p.lowStockThreshold,
+          stockRestockRule: p.stockRestockRule,
+          autoClosedByStock: p.autoClosedByStock,
+        }))
+      return list as T
+    }
+
+    case 'staff_adjust_stock': {
+      const staff = resolveStaff(String(params.p_token || ''))
+      if (staff.role !== 'CASHIER' && staff.role !== 'MANAGER') {
+        throw new AppError('Bu işlem için yetkiniz yok.')
+      }
+      const productId = String(params.p_product_id || '')
+      const movementType = String(params.p_movement_type || '').toUpperCase() as StockMovementType
+      const delta = Math.trunc(Number(params.p_delta ?? 0))
+      const note = params.p_note ? String(params.p_note).trim() : null
+
+      const prod = store.products.find((p) => p.id === productId)
+      if (!prod || prod.availabilityStatus === 'ARCHIVED') throw new AppError('Ürün bulunamadı.')
+      if (!prod.trackStock) throw new AppError(`${prod.name} ürününde stok takibi kapalı.`)
+
+      if (movementType === 'RESTOCK' && delta <= 0) {
+        throw new AppError('Teslimat miktarı sıfırdan büyük olmalıdır.')
+      }
+      if (
+        (movementType === 'WASTE' || movementType === 'TREAT' || movementType === 'STAFF_CONSUMPTION') &&
+        delta >= 0
+      ) {
+        throw new AppError('Düşüm miktarı negatif olmalıdır.')
+      }
+      if (movementType === 'COUNT_CORRECTION' && delta === 0) {
+        throw new AppError('Sayım farkı sıfır olamaz.')
+      }
+
+      if (movementType === 'MANUAL_ZERO') {
+        applyStockDelta(store, prod, -prod.stockQuantity, 'MANUAL_ZERO', {
+          note: note || 'Stok sıfırlandı',
+          staffName: staff.displayName,
+          nowIso: now.toISOString(),
+        })
+      } else {
+        applyStockDelta(store, prod, delta, movementType, {
+          note,
+          staffName: staff.displayName,
+          nowIso: now.toISOString(),
+        })
+      }
+
+      persistStore()
+      return {
+        productId: prod.id,
+        stockQuantity: prod.stockQuantity,
+        availabilityStatus: prod.availabilityStatus,
+        autoClosedByStock: prod.autoClosedByStock,
+      } as T
+    }
+
+    case 'staff_mark_product_out_of_stock': {
+      const staff = resolveStaff(String(params.p_token || ''))
+      if (staff.role !== 'CASHIER' && staff.role !== 'MANAGER') {
+        throw new AppError('Bu işlem için yetkiniz yok.')
+      }
+      const productId = String(params.p_product_id || '')
+      const note = params.p_note ? String(params.p_note).trim() : 'Tükendi'
+
+      const prod = store.products.find((p) => p.id === productId)
+      if (!prod || prod.availabilityStatus === 'ARCHIVED') throw new AppError('Ürün bulunamadı.')
+
+      if (prod.trackStock) {
+        applyStockDelta(store, prod, -prod.stockQuantity, 'MANUAL_ZERO', {
+          note: 'Mutfak/Kasa bildirimi ile tükendi işaretlendi',
+          staffName: staff.displayName,
+          nowIso: now.toISOString(),
+        })
+      } else {
+        prod.availabilityStatus = 'CLOSED'
+        prod.availabilityNote = note || 'Tükendi'
+        prod.availabilityNotePublic = true
+        prod.autoClosedByStock = false
+      }
+
+      persistStore()
+      return true as T
+    }
+
+    case 'staff_stock_movements': {
+      const staff = resolveStaff(String(params.p_token || ''))
+      if (staff.role !== 'CASHIER' && staff.role !== 'MANAGER') {
+        throw new AppError('Bu işlem için yetkiniz yok.')
+      }
+      const productId = params.p_product_id ? String(params.p_product_id) : null
+      const limit = Math.max(1, Math.min(500, Number(params.p_limit ?? 100)))
+
+      const list = store.stockMovements
+        .filter((m) => (!productId ? true : m.productId === productId))
+        .slice(0, limit)
+      return list as T
     }
 
     case 'staff_delivery_slots_admin': {

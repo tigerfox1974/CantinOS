@@ -10,6 +10,7 @@ import { AdjustOrderModal } from './orders/AdjustOrderModal'
 import { OrderDetailModal } from './orders/OrderDetailModal'
 import { OrderListCard } from './orders/OrderListCard'
 import { RefundOrderModal } from './orders/RefundOrderModal'
+import { RestockDecisionList } from './orders/RestockDecisionList'
 
 const EMPTY_ORDERS: StaffOrder[] = []
 const SEARCH_DEBOUNCE_MS = 350
@@ -27,6 +28,7 @@ export function OrdersTab({ token }: { token: string }) {
   const [priorityTarget, setPriorityTarget] = useState<StaffOrder | null>(null)
   const [priorityRemoveTarget, setPriorityRemoveTarget] = useState<StaffOrder | null>(null)
   const [cancelTarget, setCancelTarget] = useState<StaffOrder | null>(null)
+  const [cancelRestockIds, setCancelRestockIds] = useState<string[]>([])
   const [adjustTarget, setAdjustTarget] = useState<StaffOrder | null>(null)
   const [refundTarget, setRefundTarget] = useState<StaffOrder | null>(null)
   const [actionBusy, setActionBusy] = useState(false)
@@ -113,9 +115,10 @@ export function OrdersTab({ token }: { token: string }) {
     setActionBusy(true)
     setActionError(null)
     try {
-      await staffOrderApi.cancel(token, order.id, reason)
+      await staffOrderApi.cancel(token, order.id, reason, cancelRestockIds)
       setSuccess(`#${order.orderNumber} siparişi iptal edildi.`)
       setCancelTarget(null)
+      setCancelRestockIds([])
       await refresh()
     } catch (cause) {
       setActionError(toUserMessage(cause))
@@ -236,7 +239,10 @@ export function OrdersTab({ token }: { token: string }) {
               onOpenDetail={() => openDetail(order)}
               onTogglePriority={() => openPriority(order)}
               onAdjust={() => setAdjustTarget(order)}
-              onCancel={() => setCancelTarget(order)}
+              onCancel={() => {
+                setCancelRestockIds([])
+                setCancelTarget(order)
+              }}
               onRefund={() => setRefundTarget(order)}
             />
           ))}
@@ -246,6 +252,11 @@ export function OrdersTab({ token }: { token: string }) {
       {detailOpen && selected ? (
         <OrderDetailModal
           order={selected}
+          token={token}
+          onStockUpdated={(message) => {
+            setSuccess(message)
+            void refresh()
+          }}
           onClose={() => setDetailOpen(false)}
           onTogglePriority={() => {
             setDetailOpen(false)
@@ -257,6 +268,7 @@ export function OrdersTab({ token }: { token: string }) {
           }}
           onCancel={() => {
             setDetailOpen(false)
+            setCancelRestockIds([])
             setCancelTarget(selected)
           }}
           onRefund={() => {
@@ -329,9 +341,19 @@ export function OrdersTab({ token }: { token: string }) {
             void handleCancel(cancelTarget, reason)
           }}
           onCancel={() => {
-            if (!actionBusy) setCancelTarget(null)
+            if (!actionBusy) {
+              setCancelTarget(null)
+              setCancelRestockIds([])
+            }
           }}
-        />
+        >
+          <RestockDecisionList
+            token={token}
+            order={cancelTarget}
+            selectedIds={cancelRestockIds}
+            onChange={setCancelRestockIds}
+          />
+        </ReasonDialog>
       ) : null}
 
       {adjustTarget ? (

@@ -19,6 +19,9 @@ import type {
   PublicMenu,
   StaffOrder,
   StaffSessionInfo,
+  StockMovement,
+  StockMovementType,
+  StockProductSummary,
   TrackResult,
 } from '../types/domain'
 import { AppError, logTechnicalError, toUserMessage } from './errors'
@@ -104,13 +107,21 @@ export const staffOrderApi = {
       p_received_amount: receivedAmount ?? null,
       p_note: note ?? null,
     }),
-  refund: (token: string, orderId: string, method: 'CASH' | 'CARD', amount: number, reason: string) =>
+  refund: (
+    token: string,
+    orderId: string,
+    method: 'CASH' | 'CARD',
+    amount: number,
+    reason: string,
+    restockProductIds?: string[],
+  ) =>
     rpc<boolean>('staff_refund_order', {
       ...tokenParams(token),
       p_order_id: orderId,
       p_method: method,
       p_amount: amount,
       p_reason: reason,
+      p_restock_product_ids: restockProductIds ?? null,
     }),
   reportProblem: (token: string, orderId: string, problemType: string, note?: string) =>
     rpc<boolean>('staff_report_problem', {
@@ -123,11 +134,12 @@ export const staffOrderApi = {
     rpc<boolean>('staff_mark_informed', { ...tokenParams(token), p_problem_id: problemId }),
   clearProblem: (token: string, problemId: string) =>
     rpc<boolean>('staff_clear_problem', { ...tokenParams(token), p_problem_id: problemId }),
-  cancel: (token: string, orderId: string, reason: string) =>
+  cancel: (token: string, orderId: string, reason: string, restockProductIds?: string[]) =>
     rpc<boolean>('staff_cancel_order', {
       ...tokenParams(token),
       p_order_id: orderId,
       p_reason: reason,
+      p_restock_product_ids: restockProductIds ?? null,
     }),
   adjust: (
     token: string,
@@ -219,6 +231,41 @@ export const staffAdminApi = {
   adminProducts: (token: string) => rpc<AdminProduct[]>('staff_products_admin', tokenParams(token)),
   adminDeliverySlots: (token: string) =>
     rpc<AdminDeliverySlot[]>('staff_delivery_slots_admin', tokenParams(token)),
+}
+
+export const staffStockApi = {
+  listProducts: (token: string) => rpc<StockProductSummary[]>('staff_stock_products', tokenParams(token)),
+  adjust: (
+    token: string,
+    productId: string,
+    movementType: Exclude<StockMovementType, 'ORDER_RESERVE' | 'ORDER_CANCEL_RETURN' | 'ORDER_REFUND_RETURN'>,
+    delta: number,
+    note?: string,
+  ) =>
+    rpc<{
+      productId: string
+      stockQuantity: number
+      availabilityStatus: 'ACTIVE' | 'CLOSED' | 'ARCHIVED'
+      autoClosedByStock: boolean
+    }>('staff_adjust_stock', {
+      ...tokenParams(token),
+      p_product_id: productId,
+      p_movement_type: movementType,
+      p_delta: delta,
+      p_note: note?.trim() ? note.trim() : null,
+    }),
+  markOutOfStock: (token: string, productId: string, note?: string) =>
+    rpc<boolean>('staff_mark_product_out_of_stock', {
+      ...tokenParams(token),
+      p_product_id: productId,
+      p_note: note?.trim() ? note.trim() : null,
+    }),
+  movements: (token: string, productId?: string, limit = 100) =>
+    rpc<StockMovement[]>('staff_stock_movements', {
+      ...tokenParams(token),
+      p_product_id: productId ?? null,
+      p_limit: limit,
+    }),
 }
 
 const MAX_IMAGE_BYTES = 3 * 1024 * 1024

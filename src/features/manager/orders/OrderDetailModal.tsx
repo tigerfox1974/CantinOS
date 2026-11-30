@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { Modal } from '../../../components/Modal'
 import {
   OrderStatusBadge,
@@ -5,6 +6,8 @@ import {
   SourceBadge,
   problemLabel,
 } from '../../../components/StatusBadge'
+import { staffStockApi } from '../../../lib/api'
+import { toUserMessage } from '../../../lib/errors'
 import { formatDateTime, formatMoney } from '../../../lib/format'
 import type { StaffOrder } from '../../../types/domain'
 import {
@@ -17,6 +20,8 @@ import {
 
 interface OrderDetailModalProps {
   order: StaffOrder
+  token?: string
+  onStockUpdated?: (message: string) => void
   onClose: () => void
   onTogglePriority: () => void
   onAdjust: () => void
@@ -26,6 +31,8 @@ interface OrderDetailModalProps {
 
 export function OrderDetailModal({
   order,
+  token,
+  onStockUpdated,
   onClose,
   onTogglePriority,
   onAdjust,
@@ -33,6 +40,22 @@ export function OrderDetailModal({
   onRefund,
 }: OrderDetailModalProps) {
   const remaining = order.totalAmount - order.paidAmount
+  const [busyProductId, setBusyProductId] = useState<string | null>(null)
+  const [stockError, setStockError] = useState<string | null>(null)
+
+  async function handleMarkOutOfStock(productId: string, productName: string) {
+    if (!token || busyProductId) return
+    setBusyProductId(productId)
+    setStockError(null)
+    try {
+      await staffStockApi.markOutOfStock(token, productId)
+      onStockUpdated?.(`${productName} tükendi olarak kapatıldı.`)
+    } catch (cause) {
+      setStockError(toUserMessage(cause))
+    } finally {
+      setBusyProductId(null)
+    }
+  }
 
   return (
     <Modal
@@ -210,6 +233,7 @@ export function OrderDetailModal({
       )}
 
       <h3 className="h6 mt-4 mb-2">Sorunlar</h3>
+      {stockError ? <div className="alert alert-danger py-2 small">{stockError}</div> : null}
       {order.problems.length === 0 ? (
         <p className="small text-body-secondary mb-0">Sorun kaydı yok.</p>
       ) : (
@@ -234,6 +258,22 @@ export function OrderDetailModal({
                 {problem.clearedAt ? (
                   <div className="small text-body-secondary">
                     Temizleyen: {problem.clearedByName ?? '—'} · {formatDateTime(problem.clearedAt)}
+                  </div>
+                ) : token && problem.problemType === 'OUT_OF_STOCK' && order.items.length > 0 ? (
+                  <div className="d-flex flex-wrap gap-2 mt-2">
+                    {Array.from(new Map(order.items.map((item) => [item.productId, item])).values()).map(
+                      (item) => (
+                        <button
+                          key={item.productId}
+                          type="button"
+                          className="btn btn-sm btn-outline-danger"
+                          disabled={busyProductId !== null}
+                          onClick={() => void handleMarkOutOfStock(item.productId, item.productName)}
+                        >
+                          🚫 {item.productName} Tükendi Yap / Stoğu Sıfırla
+                        </button>
+                      ),
+                    )}
                   </div>
                 ) : null}
               </li>

@@ -274,7 +274,7 @@ Bu konular daha sonraki sürüm planında netleştirilebilir:
 
 1. Puanın neye dönüştürüleceği: indirim, kupon, ücretsiz ürün veya başka ödül.
 2. Puan kazanım oranı ve olası geçerlilik süresi.
-3. Kritik stok eşiğinin ürün bazında tanımlanıp tanımlanmayacağı.
+3. ~~Kritik stok eşiğinin ürün bazında tanımlanıp tanımlanmayacağı.~~ *(Netleştirildi ve uygulandı: her ürün için ayrı `low_stock_threshold` uyarı limiti tanımlanır, varsayılan 5; satış noktalarında kritik eşik ve altında `Son X adet` gösterilir.)*
 4. Sepetin cihazda ne kadar süre korunacağı.
 5. Müşteri hesabı doğrulama, şifre yenileme ve hesap silme deneyiminin ayrıntıları.
 6. Özel teslim saati için tahmini hazırlama aralığının kesin hesaplama yöntemi.
@@ -284,5 +284,5 @@ Bu konular daha sonraki sürüm planında netleştirilebilir:
 1. Yönetim ekranının gerçek Supabase yanıtı kategori `icon` bilgisini ve ürün `quickModifiers` bilgisini döndürmüyor. Sayfa yenilenip ürün/kategori tekrar kaydedildiğinde bu veriler kaybolabilir.
 2. Kasiyer ekranında "Hazırlanıyor" sekmesi bulunmasına rağmen normal `NEW` ve `PREPARING` siparişleri arka uçta kasiyere gönderilmiyor. Kasiyer görünürlüğü `NEW`, `PREPARING`, `READY` olacak biçimde düzeltilmelidir.
 3. Mevcut iade akışı, bu belgedeki "ödeme sonrasında iade/iptal yok" kararına göre kaldırılmalı veya devre dışı bırakılmalıdır.
-4. Mevcut sipariş modeline müşteri hesabı, müşteri numarası, puan, favoriler, stok rezervasyonu, ürün bazlı stok iade kuralı, kısmi sorun çözümü ve teslim alınmama durumları eklenmelidir.
+4. Mevcut sipariş modeline müşteri hesabı, müşteri numarası, puan, favoriler, kısmi sorun çözümü ve teslim alınmama durumları eklenmelidir. *(Ürün bazlı stok takibi, stok 0 olunca otomatik `Tükendi`, stok uyarı limiti, stok hareket günlüğü ve iptal/iade geri ekleme kuralları eklendi.)*
 

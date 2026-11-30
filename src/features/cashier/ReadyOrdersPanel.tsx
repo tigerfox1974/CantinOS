@@ -7,7 +7,7 @@ import {
   SourceBadge,
   problemLabel,
 } from '../../components/StatusBadge'
-import { staffOrderApi } from '../../lib/api'
+import { staffOrderApi, staffStockApi } from '../../lib/api'
 import { toUserMessage } from '../../lib/errors'
 import { formatDateTime, formatMoney, parseMoneyInput } from '../../lib/format'
 import type { CashierOrderResult, OrderProblem, StaffOrder } from '../../types/domain'
@@ -26,6 +26,7 @@ interface ReadyOrdersPanelProps {
   loading?: boolean
   cashierName?: string
   onChanged: () => Promise<void>
+  onMenuRefresh?: () => Promise<void>
   onShowReceipt: (receipt: CashierOrderResult) => void
 }
 
@@ -37,6 +38,7 @@ export function ReadyOrdersPanel({
   loading = false,
   cashierName = 'Kasiyer',
   onChanged,
+  onMenuRefresh,
   onShowReceipt,
 }: ReadyOrdersPanelProps) {
   const [tabFilter, setTabFilter] = useState<TabFilter>('ALL')
@@ -182,6 +184,21 @@ export function ReadyOrdersPanel({
     try {
       await staffOrderApi.clearProblem(token, problem.id)
       await onChanged()
+    } catch (cause) {
+      setError(toUserMessage(cause))
+    } finally {
+      setBusyKey(null)
+    }
+  }
+
+  async function markProductOutOfStock(productId: string) {
+    if (busy) return
+    setBusyKey(`oos-${productId}`)
+    setError(null)
+    try {
+      await staffStockApi.markOutOfStock(token, productId)
+      await onChanged()
+      if (onMenuRefresh) await onMenuRefresh()
     } catch (cause) {
       setError(toUserMessage(cause))
     } finally {
@@ -397,6 +414,21 @@ export function ReadyOrdersPanel({
                     >
                       Sorunu Kapat
                     </button>
+                    {problem.problemType === 'OUT_OF_STOCK'
+                      ? Array.from(
+                          new Map(order.items.map((item) => [item.productId, item])).values(),
+                        ).map((item) => (
+                          <button
+                            key={item.productId}
+                            type="button"
+                            className="btn btn-sm btn-outline-danger"
+                            disabled={busy}
+                            onClick={() => void markProductOutOfStock(item.productId)}
+                          >
+                            🚫 {item.productName} Tükendi Yap
+                          </button>
+                        ))
+                      : null}
                   </div>
                 </div>
               ))}

@@ -10,6 +10,7 @@ import { CheckoutForm } from './CheckoutForm'
 import { OrderSuccessModal } from './OrderSuccessModal'
 import { ProductCard } from './ProductCard'
 import { formatMoney } from '../../lib/format'
+import { getAvailableStockLimit } from '../../lib/stock'
 import { getCategoryIcon } from '../../lib/utils'
 import {
   MAX_LINE_NOTE,
@@ -64,7 +65,10 @@ export function CustomerPage() {
           line.unitPrice === product.price &&
           line.availabilityStatus === product.availabilityStatus &&
           line.availabilityNote === product.availabilityNote &&
-          line.imageUrl === product.imageUrl
+          line.imageUrl === product.imageUrl &&
+          line.trackStock === product.trackStock &&
+          line.stockQuantity === product.stockQuantity &&
+          line.lowStockThreshold === product.lowStockThreshold
         ) {
           return line
         }
@@ -76,6 +80,9 @@ export function CustomerPage() {
           availabilityStatus: product.availabilityStatus,
           availabilityNote: product.availabilityNote,
           imageUrl: product.imageUrl,
+          trackStock: product.trackStock,
+          stockQuantity: product.stockQuantity,
+          lowStockThreshold: product.lowStockThreshold,
         }
       })
       return changed ? next : current
@@ -84,7 +91,9 @@ export function CustomerPage() {
 
   function handleAdd(product: MenuProduct, quantity: number) {
     if (!menu?.onlineOrderingEnabled || product.availabilityStatus !== 'ACTIVE') return
-    const clamped = clampLineQuantity(quantity)
+    const maxAllowed = getAvailableStockLimit(product, MAX_LINE_QUANTITY)
+    if (maxAllowed <= 0) return
+    const clamped = Math.min(maxAllowed, clampLineQuantity(quantity))
 
     setCart((current) => {
       const existing = current.find((line) => line.productId === product.id)
@@ -95,10 +104,13 @@ export function CustomerPage() {
                 ...line,
                 name: product.name,
                 unitPrice: product.price,
-                quantity: Math.min(MAX_LINE_QUANTITY, line.quantity + clamped),
+                quantity: Math.min(maxAllowed, line.quantity + clamped),
                 availabilityStatus: product.availabilityStatus,
                 availabilityNote: product.availabilityNote,
                 imageUrl: product.imageUrl,
+                trackStock: product.trackStock,
+                stockQuantity: product.stockQuantity,
+                lowStockThreshold: product.lowStockThreshold,
               }
             : line,
         )
@@ -114,13 +126,18 @@ export function CustomerPage() {
           availabilityStatus: product.availabilityStatus,
           availabilityNote: product.availabilityNote,
           imageUrl: product.imageUrl,
+          trackStock: product.trackStock,
+          stockQuantity: product.stockQuantity,
+          lowStockThreshold: product.lowStockThreshold,
         },
       ]
     })
   }
 
   function handleQuantityChange(productId: string, quantity: number) {
-    const next = clampLineQuantity(quantity)
+    const product = menu ? findProduct(menu, productId) : null
+    const maxAllowed = product ? getAvailableStockLimit(product, MAX_LINE_QUANTITY) : MAX_LINE_QUANTITY
+    const next = Math.min(Math.max(1, maxAllowed), clampLineQuantity(quantity))
     setCart((current) =>
       current.map((line) => (line.productId === productId ? { ...line, quantity: next } : line)),
     )
@@ -145,6 +162,7 @@ export function CustomerPage() {
     setSuccessOpen(true)
     setCart([])
     setFormVersion((version) => version + 1)
+    void menuState.refresh()
   }
 
   const mobileCount = cartCount(cart)

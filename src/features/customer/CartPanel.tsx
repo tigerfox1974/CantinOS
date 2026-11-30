@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import { formatMoney } from '../../lib/format'
+import { getAvailableStockLimit, getLowStockCount } from '../../lib/stock'
 import {
   cartTotal,
   MAX_LINE_NOTE,
@@ -39,19 +40,35 @@ export function CartPanel({
             const unavailable = line.availabilityStatus !== 'ACTIVE'
             const unavailableText =
               line.availabilityStatus === 'CLOSED'
-                ? 'Bu ürün şu anda satışta değil.'
+                ? 'Bu ürün şu anda tükendi veya satışta değil.'
                 : 'Bu ürün artık menüde değil.'
+            const maxAllowed = getAvailableStockLimit(line, MAX_LINE_QUANTITY)
+            const lowStockCount = getLowStockCount(line)
+            const exceedsStock =
+              !unavailable &&
+              Boolean(line.trackStock) &&
+              typeof line.stockQuantity === 'number' &&
+              line.quantity > line.stockQuantity
 
             return (
               <div className="cart-line" key={line.productId}>
                 <div>
-                  <div className="fw-semibold">{line.name}</div>
+                  <div className="fw-semibold d-flex flex-wrap align-items-center gap-2">
+                    <span>{line.name}</span>
+                    {lowStockCount !== null ? (
+                      <span className="badge text-bg-warning text-dark">Son {lowStockCount} adet</span>
+                    ) : null}
+                  </div>
                   <div className="small text-body-secondary">
                     {formatMoney(line.unitPrice)} × {line.quantity}
                   </div>
                   {unavailable ? (
                     <div className="small text-danger">
                       {unavailableText} Siparişi tamamlamak için sepetten kaldırın.
+                    </div>
+                  ) : exceedsStock ? (
+                    <div className="small text-danger">
+                      Stokta yalnızca {line.stockQuantity} adet kaldı. Lütfen adedi düşürün.
                     </div>
                   ) : null}
                 </div>
@@ -81,7 +98,7 @@ export function CartPanel({
                       type="number"
                       inputMode="numeric"
                       min={1}
-                      max={MAX_LINE_QUANTITY}
+                      max={maxAllowed > 0 ? maxAllowed : MAX_LINE_QUANTITY}
                       value={line.quantity}
                       aria-label={`${line.name} adedi`}
                       onChange={(event) => {
@@ -96,7 +113,7 @@ export function CartPanel({
                     <button
                       type="button"
                       onClick={() => onQuantityChange(line.productId, line.quantity + 1)}
-                      disabled={line.quantity >= MAX_LINE_QUANTITY}
+                      disabled={line.quantity >= maxAllowed}
                       aria-label={`${line.name} adedini artır`}
                     >
                       +

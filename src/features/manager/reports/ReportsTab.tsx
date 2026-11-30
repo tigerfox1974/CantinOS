@@ -1,16 +1,19 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { EmptyState, ErrorAlert, LoadingBlock, PageHeader } from '../../../components/Feedback'
 import { OrderStatusBadge, PaymentStatusBadge, SourceBadge } from '../../../components/StatusBadge'
-import { staffAdminApi } from '../../../lib/api'
+import { staffAdminApi, staffStockApi } from '../../../lib/api'
 import { toUserMessage } from '../../../lib/errors'
 import { businessDate, formatDate, formatDateTime, formatMoney } from '../../../lib/format'
 import { usePolling } from '../../../lib/polling'
+import { getLowStockCount, STOCK_MOVEMENT_LABELS } from '../../../lib/stock'
 import type {
   AdminCategory,
   AnalyticsFilters,
   AnalyticsReport,
   OrderSource,
   PaymentMethod,
+  StockMovement,
+  StockProductSummary,
 } from '../../../types/domain'
 import { exportAnalyticsToExcel } from './excel'
 
@@ -142,6 +145,14 @@ export function ReportsTab({ token }: { token: string }) {
 
   const { data: report, error, loading, refresh, lastUpdatedAt } = usePolling<AnalyticsReport>(
     () => staffAdminApi.analytics(token, applied),
+    { enabled: true },
+  )
+  const stockProductsPoll = usePolling<StockProductSummary[]>(
+    () => staffStockApi.listProducts(token),
+    { enabled: true },
+  )
+  const stockMovementsPoll = usePolling<StockMovement[]>(
+    () => staffStockApi.movements(token, undefined, 50),
     { enabled: true },
   )
 
@@ -856,6 +867,99 @@ export function ReportsTab({ token }: { token: string }) {
           )}
         </>
       ) : null}
+
+      <div className="surface-card p-3 p-md-4 mt-4">
+        <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+          <div>
+            <h2 className="h6 mb-0">📦 Stok Durumu ve Son Hareketler</h2>
+            <div className="small text-body-secondary">
+              Kritik eşik altı ve tükenen ürünler ile son 50 stok hareketi.
+            </div>
+          </div>
+        </div>
+
+        {(stockProductsPoll.data ?? []).filter((p) => p.trackStock).length === 0 ? (
+          <p className="small text-body-secondary mb-0">Stok takibi açık ürün bulunmuyor.</p>
+        ) : (
+          <div className="row g-3">
+            <div className="col-12 col-lg-5">
+              <h3 className="h6">Tükenen ve Kritik Ürünler</h3>
+              {(() => {
+                const tracked = (stockProductsPoll.data ?? []).filter((p) => p.trackStock)
+                const alerts = tracked.filter((p) => p.stockQuantity <= 0 || getLowStockCount(p) !== null)
+                if (alerts.length === 0) {
+                  return <p className="small text-success mb-0">Tüm takipli ürünlerin stoğu yeterli.</p>
+                }
+                return (
+                  <ul className="list-group list-group-flush small">
+                    {alerts.map((p) => (
+                      <li
+                        key={p.id}
+                        className="list-group-item px-0 d-flex justify-content-between align-items-center"
+                      >
+                        <span>
+                          <strong>{p.name}</strong>{' '}
+                          <span className="text-body-secondary">({p.categoryName})</span>
+                        </span>
+                        {p.stockQuantity <= 0 ? (
+                          <span className="badge text-bg-danger">Tükendi (0)</span>
+                        ) : (
+                          <span className="badge text-bg-warning text-dark">
+                            Son {p.stockQuantity} adet
+                          </span>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                )
+              })()}
+            </div>
+
+            <div className="col-12 col-lg-7">
+              <h3 className="h6">Son Stok Hareketleri</h3>
+              {(stockMovementsPoll.data ?? []).length === 0 ? (
+                <p className="small text-body-secondary mb-0">Henüz stok hareketi yok.</p>
+              ) : (
+                <div className="table-responsive" style={{ maxHeight: 280, overflowY: 'auto' }}>
+                  <table className="table table-sm table-compact align-middle mb-0 small">
+                    <thead>
+                      <tr>
+                        <th scope="col">Tarih</th>
+                        <th scope="col">Ürün</th>
+                        <th scope="col">İşlem</th>
+                        <th scope="col" className="text-end">
+                          Değişim
+                        </th>
+                        <th scope="col">Kalan</th>
+                        <th scope="col">Personel / Not</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {(stockMovementsPoll.data ?? []).map((m) => (
+                        <tr key={m.id}>
+                          <td className="text-tabular text-nowrap">{formatDateTime(m.createdAt)}</td>
+                          <td className="fw-semibold">{m.productName}</td>
+                          <td>{STOCK_MOVEMENT_LABELS[m.movementType]}</td>
+                          <td className={`text-end text-tabular fw-semibold ${m.delta > 0 ? 'text-success' : 'text-danger'}`}>
+                            {m.delta > 0 ? `+${m.delta}` : m.delta}
+                          </td>
+                          <td className="text-tabular">
+                            {m.quantityBefore} → <strong>{m.quantityAfter}</strong>
+                          </td>
+                          <td>
+                            {m.staffName ?? 'Online'}
+                            {m.note ? <div className="text-body-secondary">{m.note}</div> : null}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
     </>
   )
 }

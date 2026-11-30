@@ -61,8 +61,11 @@ export function CheckoutForm({ lines, orderingEnabled, onSuccess }: CheckoutForm
           : false
 
   const unavailableLines = lines.filter((line) => line.availabilityStatus !== 'ACTIVE')
+  const overStockLines = lines.filter(
+    (line) => line.trackStock && typeof line.stockQuantity === 'number' && line.quantity > line.stockQuantity,
+  )
   const hasItems = lines.length > 0
-  const canSubmit = orderingEnabled && hasItems && unavailableLines.length === 0
+  const canSubmit = orderingEnabled && hasItems && unavailableLines.length === 0 && overStockLines.length === 0
 
   const nameError = submitted && !nameValid ? 'Ad Soyad en az 2 karakter olmalıdır.' : null
   const phoneError = submitted && !phoneValid ? 'Telefon en az 7 karakter olmalıdır.' : null

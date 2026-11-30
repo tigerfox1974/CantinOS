@@ -4,6 +4,7 @@ import { AvailabilityBadge } from '../../components/StatusBadge'
 import { staffOrderApi } from '../../lib/api'
 import { toUserMessage } from '../../lib/errors'
 import { formatMoney, parseMoneyInput } from '../../lib/format'
+import { getLowStockCount } from '../../lib/stock'
 import { getCategoryIcon } from '../../lib/utils'
 import type {
   CashierOrderResult,
@@ -162,6 +163,14 @@ export function NewOrderPanel({ token, menu, loading = false, onCreated }: NewOr
 
   function addProduct(product: MenuProduct) {
     if (product.availabilityStatus !== 'ACTIVE') return
+    if (product.trackStock && typeof product.stockQuantity === 'number') {
+      const inCart = cartQtyMap.get(product.id) ?? 0
+      if (inCart >= product.stockQuantity) {
+        setError(`${product.name} için stokta en fazla ${product.stockQuantity} adet var.`)
+        return
+      }
+    }
+    setError(null)
     lineKeyRef.current += 1
     const key = `${product.id}-${lineKeyRef.current}`
     setCart((current) => addProductToCart(current, product, key))
@@ -368,6 +377,12 @@ export function NewOrderPanel({ token, menu, loading = false, onCreated }: NewOr
               {displayedProducts.map((product) => {
                 const closed = product.availabilityStatus !== 'ACTIVE'
                 const qtyInCart = cartQtyMap.get(product.id) ?? 0
+                const lowStockCount = getLowStockCount(product)
+                const stockFull =
+                  !closed &&
+                  Boolean(product.trackStock) &&
+                  typeof product.stockQuantity === 'number' &&
+                  qtyInCart >= product.stockQuantity
 
                 return (
                   <button
@@ -397,6 +412,14 @@ export function NewOrderPanel({ token, menu, loading = false, onCreated }: NewOr
                       <div className="pos-tile-status">
                         <AvailabilityBadge status={product.availabilityStatus} />
                       </div>
+                    ) : lowStockCount !== null ? (
+                      <div className="pos-tile-status">
+                        <span className="badge text-bg-warning text-dark">
+                          Son {lowStockCount} adet{stockFull ? ' · Sınırda' : ''}
+                        </span>
+                      </div>
+                    ) : product.trackStock && typeof product.stockQuantity === 'number' ? (
+                      <div className="pos-tile-desc">Stok: {product.stockQuantity} adet</div>
                     ) : product.description ? (
                       <div className="pos-tile-desc">{product.description}</div>
                     ) : null}
@@ -455,12 +478,22 @@ export function NewOrderPanel({ token, menu, loading = false, onCreated }: NewOr
                   product?.quickModifiers && product.quickModifiers.length > 0
                     ? product.quickModifiers
                     : getProductQuickModifiers(line.productName)
+                const totalForProd = cartQtyMap.get(line.productId) ?? line.quantity
+                const maxStock =
+                  product?.trackStock && typeof product.stockQuantity === 'number'
+                    ? product.stockQuantity
+                    : null
+                const atStockLimit = maxStock !== null && totalForProd >= maxStock
+                const overStock = maxStock !== null && totalForProd > maxStock
 
                 return (
                   <div className="cart-line" key={line.key}>
                     <div style={{ minWidth: 0, flex: 1 }}>
                       <div className="fw-semibold small d-flex align-items-center gap-2">
                         <span>{line.productName}</span>
+                        {overStock ? (
+                          <span className="badge text-bg-danger">Stok yetersiz ({maxStock})</span>
+                        ) : null}
                       </div>
                       <div className="small muted">{formatMoney(line.unitPrice)}</div>
 
@@ -530,18 +563,21 @@ export function NewOrderPanel({ token, menu, loading = false, onCreated }: NewOr
                         <input
                           type="number"
                           min={MIN_QUANTITY}
-                          max={MAX_QUANTITY}
+                          max={maxStock !== null ? Math.max(MIN_QUANTITY, maxStock) : MAX_QUANTITY}
                           value={line.quantity}
                           aria-label={`${line.productName} adedi`}
                           onChange={(event) => {
-                            const next = event.target.value === '' ? MIN_QUANTITY : Number(event.target.value)
-                            setCart((current) => updateCartQuantity(current, line.key, next))
+                            const rawNext = event.target.value === '' ? MIN_QUANTITY : Number(event.target.value)
+                            const otherQty = totalForProd - line.quantity
+                            const lineCap = maxStock !== null ? Math.max(MIN_QUANTITY, maxStock - otherQty) : MAX_QUANTITY
+                            const clampedNext = Math.min(rawNext, lineCap)
+                            setCart((current) => updateCartQuantity(current, line.key, clampedNext))
                           }}
                         />
                         <button
                           type="button"
                           aria-label={`${line.productName} adedini artır`}
-                          disabled={line.quantity >= MAX_QUANTITY}
+                          disabled={line.quantity >= MAX_QUANTITY || atStockLimit}
                           onClick={() =>
                             setCart((current) =>
                               updateCartQuantity(current, line.key, line.quantity + 1),

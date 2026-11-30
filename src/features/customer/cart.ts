@@ -19,6 +19,9 @@ export interface CartLine {
   availabilityStatus: AvailabilityStatus
   availabilityNote: string | null
   imageUrl: string | null
+  trackStock?: boolean
+  stockQuantity?: number | null
+  lowStockThreshold?: number | null
 }
 
 export interface OrderSnapshotItem {

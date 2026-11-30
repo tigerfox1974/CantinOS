@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 import { ErrorAlert, PageHeader } from '../../components/Feedback'
+import { StockManagementModal } from '../../components/StockManagementModal'
 import { publicApi, staffOrderApi } from '../../lib/api'
 import { formatTime } from '../../lib/format'
 import { usePolling } from '../../lib/polling'
@@ -21,6 +22,7 @@ export function CashierPage() {
   const [receipt, setReceipt] = useState<CashierOrderResult | null>(null)
   const [receiptSize, setReceiptSize] = useState<ReceiptSize>('80')
   const [deliveryDrawerOpen, setDeliveryDrawerOpen] = useState(false)
+  const [stockModalOpen, setStockModalOpen] = useState(false)
 
   const orders = useMemo(() => ordersPoll.data ?? [], [ordersPoll.data])
   const readyCount = useMemo(() => orders.filter((o) => o.status === 'READY').length, [orders])
@@ -28,6 +30,8 @@ export function CashierPage() {
 
   function handleCreated(result: CashierOrderResult) {
     setReceipt(result)
+    void menuPoll.refresh()
+    void ordersPoll.refresh()
   }
 
   function closeReceipt() {
@@ -53,6 +57,16 @@ export function CashierPage() {
         }
         actions={
           <div className="d-flex align-items-center gap-2">
+            <button
+              type="button"
+              className="btn btn-outline-primary d-inline-flex align-items-center gap-1"
+              onClick={() => setStockModalOpen(true)}
+              title="Stok girişi, sayım ve hareketler"
+            >
+              <span aria-hidden="true">📦</span>
+              <span>Stok</span>
+            </button>
+
             {/* Teslimat İstasyonu Çekmece Butonu (Hazır sipariş olunca yeşil nabız atar) */}
             <button
               type="button"
@@ -141,12 +155,22 @@ export function CashierPage() {
                 loading={ordersPoll.loading}
                 cashierName={session?.staff.displayName ?? 'Kasiyer'}
                 onChanged={ordersPoll.refresh}
+                onMenuRefresh={menuPoll.refresh}
                 onShowReceipt={setReceipt}
               />
             </div>
           </div>
         </div>
       ) : null}
+
+      <StockManagementModal
+        open={stockModalOpen}
+        token={token}
+        onChanged={async () => {
+          await Promise.all([menuPoll.refresh(), ordersPoll.refresh()])
+        }}
+        onClose={() => setStockModalOpen(false)}
+      />
 
       {/* Fiş Yazdırma Alanı & Fiş Modal */}
       <div className="print-area">

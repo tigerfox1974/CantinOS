@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { MenuProduct } from '../../types/domain'
 import { formatMoney } from '../../lib/format'
+import { getAvailableStockLimit, getLowStockCount } from '../../lib/stock'
 import { MAX_LINE_QUANTITY } from './cart'
 
 interface ProductCardProps {
@@ -9,9 +10,9 @@ interface ProductCardProps {
   onAdd: (product: MenuProduct, quantity: number) => void
 }
 
-function clampQuantity(value: number): number {
+function clampQuantity(value: number, maxCap: number): number {
   if (!Number.isFinite(value)) return 1
-  return Math.min(MAX_LINE_QUANTITY, Math.max(1, Math.trunc(value)))
+  return Math.min(Math.max(1, maxCap), Math.max(1, Math.trunc(value)))
 }
 
 export function ProductCard({ product, orderingEnabled, onAdd }: ProductCardProps) {
@@ -23,18 +24,26 @@ export function ProductCard({ product, orderingEnabled, onAdd }: ProductCardProp
   }, [product.imageUrl])
 
   const closed = product.availabilityStatus !== 'ACTIVE'
-  const canAdd = orderingEnabled && !closed
+  const maxAllowed = getAvailableStockLimit(product, MAX_LINE_QUANTITY)
+  const lowStockCount = getLowStockCount(product)
+  const canAdd = orderingEnabled && !closed && maxAllowed > 0
 
   let addLabel = 'Sepete Ekle'
   if (!orderingEnabled) addLabel = 'Siparişe kapalı'
-  else if (closed) addLabel = 'Satışta değil'
+  else if (closed) addLabel = product.availabilityNote === 'Tükendi' ? 'Tükendi' : 'Satışta değil'
+
+  useEffect(() => {
+    if (maxAllowed > 0 && quantity > maxAllowed) {
+      setQuantity(maxAllowed)
+    }
+  }, [maxAllowed, quantity])
 
   function decrease() {
-    setQuantity((current) => clampQuantity(current - 1))
+    setQuantity((current) => clampQuantity(current - 1, maxAllowed))
   }
 
   function increase() {
-    setQuantity((current) => clampQuantity(current + 1))
+    setQuantity((current) => clampQuantity(current + 1, maxAllowed))
   }
 
   return (
@@ -54,7 +63,12 @@ export function ProductCard({ product, orderingEnabled, onAdd }: ProductCardProp
       )}
 
       <div className="product-body">
-        <h3 className="product-name mb-0">{product.name}</h3>
+        <div className="d-flex align-items-start justify-content-between gap-2">
+          <h3 className="product-name mb-0">{product.name}</h3>
+          {lowStockCount !== null ? (
+            <span className="badge text-bg-warning text-dark flex-shrink-0">Son {lowStockCount} adet</span>
+          ) : null}
+        </div>
         {product.description ? <p className="product-desc mb-0">{product.description}</p> : null}
 
         {product.availabilityStatus === 'CLOSED' && product.availabilityNote ? (
@@ -75,7 +89,7 @@ export function ProductCard({ product, orderingEnabled, onAdd }: ProductCardProp
               type="number"
               inputMode="numeric"
               min={1}
-              max={MAX_LINE_QUANTITY}
+              max={maxAllowed > 0 ? maxAllowed : 1}
               value={quantity}
               disabled={!canAdd}
               aria-label={`${product.name} için adet`}
@@ -85,10 +99,15 @@ export function ProductCard({ product, orderingEnabled, onAdd }: ProductCardProp
                   setQuantity(1)
                   return
                 }
-                if (Number.isFinite(next)) setQuantity(clampQuantity(next))
+                if (Number.isFinite(next)) setQuantity(clampQuantity(next, maxAllowed))
               }}
             />
-            <button type="button" onClick={increase} disabled={!canAdd || quantity >= MAX_LINE_QUANTITY} aria-label="Adet artır">
+            <button
+              type="button"
+              onClick={increase}
+              disabled={!canAdd || quantity >= maxAllowed}
+              aria-label="Adet artır"
+            >
               +
             </button>
           </div>
