@@ -286,3 +286,261 @@ Bu konular daha sonraki sürüm planında netleştirilebilir:
 3. Mevcut iade akışı, bu belgedeki "ödeme sonrasında iade/iptal yok" kararına göre kaldırılmalı veya devre dışı bırakılmalıdır.
 4. Mevcut sipariş modeline müşteri hesabı, müşteri numarası, puan, favoriler, kısmi sorun çözümü ve teslim alınmama durumları eklenmelidir. *(Ürün bazlı stok takibi, stok 0 olunca otomatik `Tükendi`, stok uyarı limiti, stok hareket günlüğü ve iptal/iade geri ekleme kuralları eklendi.)*
 
+## 13. Stok uygulaması güncel durum incelemesi — 1 Aralık 2026
+
+Bu bölüm, `dbe4af2` numaralı stok geliştirmesi sonrasında mevcut kodun okunarak incelenmesiyle hazırlanmıştır. İnceleme sırasında stok kodları değiştirilmemiştir.
+
+### 13.1 İncelenen stok bileşenleri
+
+- `database/migrations/0012_stock_management.sql`
+- `database/schema.sql`
+- `database/seed.demo.sql`
+- `src/components/StockManagementModal.tsx`
+- `src/features/manager/catalog/ProductFormModal.tsx`
+- `src/features/manager/CatalogTab.tsx`
+- `src/features/manager/OverviewTab.tsx`
+- `src/features/manager/reports/ReportsTab.tsx`
+- `src/features/manager/orders/RestockDecisionList.tsx`
+- `src/features/cashier/CashierPage.tsx`
+- `src/features/cashier/ReadyOrdersPanel.tsx`
+- müşteri ürün kartı, sepet ve ödeme formu
+- `src/lib/api.ts`, `src/lib/mock-rpc.ts`, `src/lib/stock.ts`
+- TypeScript alan tipleri, Vitest testleri ve SQL kabul senaryosu
+
+### 13.2 Tamamlanmış stok özellikleri
+
+#### Veritabanı ve veri bütünlüğü
+
+- Ürüne aşağıdaki alanlar eklenmiştir:
+  - stok takibini açma/kapatma;
+  - kullanılabilir stok miktarı;
+  - ürün bazlı kritik stok eşiği;
+  - iptalde stoğa geri ekleme kuralı;
+  - ürünün stok nedeniyle otomatik kapandığını belirten işaret.
+- Negatif stok ve negatif kritik eşik veritabanı kısıtlarıyla engellenmiştir.
+- Stok hareketleri ayrı ve değiştirilemez `stock_movements` tablosunda tutulmaktadır.
+- Ürün, tarih ve sipariş bağlantısı için gerekli temel indeksler eklenmiştir.
+- Stok hareket tablosunda RLS açıktır; doğrudan tablo yetkileri geri alınmıştır.
+- Sipariş oluşturulurken ürünler kimlik sırasına göre kilitlenerek stok atomik biçimde düşülmektedir. Aynı son ürünü iki kişinin eşzamanlı almaya çalışması durumunda fazla satışın önlenmesi hedeflenmiştir.
+- Stok 0 olduğunda ürün otomatik olarak `CLOSED / Tükendi` olur.
+- Yalnızca stok nedeniyle otomatik kapanmış ürün, yeniden stok eklenince otomatik satışa açılır. Manuel kapatılmış ürün kendiliğinden açılmaz.
+
+#### Stok hareketleri
+
+Aşağıdaki hareket türleri uygulanmıştır:
+
+- yeni teslimat/stok girişi;
+- sipariş rezervasyonu;
+- sipariş iptalinde geri dönüş;
+- ödeme iadesinde geri dönüş;
+- zayi/bozulma;
+- ikram;
+- personel tüketimi;
+- sayım düzeltmesi;
+- manuel stok sıfırlama.
+
+Her hareket; önceki miktar, değişim, sonraki miktar, ürün, personel, sipariş bağlantısı, zaman ve isteğe bağlı not tutmaktadır.
+
+#### Yönetici ve kasiyer arayüzleri
+
+- Ürün formunda stok takibi, ilk miktar, kritik eşik ve geri ekleme kuralı ayarlanabilmektedir.
+- Katalog ekranında stok adedi, kritik eşik, tükenme ve otomatik/manüel kapanma durumu görülmektedir.
+- Stok yönetim modalında ürün arama, yalnız kritik ürünleri filtreleme, stok ekleme, sayım düzeltme, zayi, ikram, personel tüketimi ve sıfırlama işlemleri bulunmaktadır.
+- Stok hareket geçmişi personel ve not bilgisiyle gösterilmektedir.
+- Stok modalına hem yönetici hem kasiyer ulaşabilmektedir.
+- Yönetici genel bakış ekranında kritik stok sayısı gösterilmektedir.
+- Rapor ekranında güncel kritik/tükenen ürünler ve son 50 stok hareketi gösterilmektedir.
+
+#### Müşteri ve kasa deneyimi
+
+- Müşteri menüsünde kritik eşik ve altındaki ürünlerde `Son X adet` bilgisi gösterilmektedir.
+- Ürün kartı ve sepet, mevcut stoktan fazla adet seçilmesini önlemektedir.
+- Menü canlı güncellendiğinde sepetteki stok bilgisi de güncellenmektedir.
+- Sunucu tarafı kontrolü istemci kontrolünden bağımsızdır; istemci atlatılsa bile yetersiz stokta sipariş reddedilir.
+- Kasa siparişinde de stok rezervasyonu uygulanmaktadır.
+
+#### Demo ve test desteği
+
+- Demo verileri stok alanlarıyla genişletilmiştir.
+- Demo RPC katmanı gerçek veritabanındaki temel stok davranışlarını taklit etmektedir.
+- Stok yardımcıları ve temel demo stok akışları için Vitest testleri eklenmiştir.
+- 1 Aralık 2026 incelemesinde 7 test dosyasındaki toplam 29 Vitest testi geçmiştir.
+- TypeScript `--noEmit` denetimi hata vermeden tamamlanmıştır.
+
+### 13.3 İş kararlarıyla çelişen mevcut davranışlar
+
+#### Kasiyerin ürünü manuel olarak `Tükendi` yapabilmesi
+
+Kararlaştırılan iş kuralı: kasiyer stok ekleme ve stok düzeltme yapabilir; ürünü manuel `Tükendi` durumuna alma yetkisi yalnızca yöneticide olmalıdır.
+
+Mevcut uygulamada ise:
+
+- kasiyer stok modalından `Stoğu Sıfırla (Tükendi Yap)` işlemini kullanabilir;
+- kasiyer sipariş ekranından ürünü doğrudan tükendi işaretleyebilir;
+- veritabanındaki `staff_adjust_stock` ve `staff_mark_product_out_of_stock` RPC'leri bu işlemlere `CASHIER` rolünü de kabul eder.
+
+Gerekli geliştirme:
+
+- kasiyer için manuel sıfırlama ve doğrudan `Tükendi` işlemleri arayüzden kaldırılmalıdır;
+- yetki yalnız arayüzde değil RPC içinde de `MANAGER` rolüyle sınırlandırılmalıdır;
+- kasiyerin normal teslimat, sayım, zayi, ikram ve personel tüketimi işlemleri korunmalıdır.
+
+#### Ödeme sonrası iade akışının devam etmesi
+
+Kesinleşen ürün kararı: ödeme alındıktan sonra iade veya iptal yapılmayacaktır.
+
+Mevcut stok geliştirmesinde ise ödeme iadesi için `ORDER_REFUND_RETURN`, iade RPC'si ve yönetici iade modalı geliştirilmiştir. Bu yapı son ürün kararıyla çelişmektedir.
+
+Gerekli geliştirme:
+
+- ödeme sonrası iade arayüzü ve RPC erişimi kaldırılmalı veya devre dışı bırakılmalıdır;
+- stok geri dönüşü yalnız ödeme öncesi tam/kısmi iptal akışına bağlanmalıdır;
+- geçmiş veritabanı kayıtları korunmalı, ancak yeni iade işlemi oluşturulmamalıdır.
+
+#### Kasiyerin ödeme öncesi kısmi/tam iptal yetkisinin bulunmaması
+
+Kararlaştırılan akışta yönetici yoksa kasiyer ödeme öncesinde sorunlu ürünü veya tüm siparişi iptal edebilmelidir. Mevcut uygulamada:
+
+- `staff_cancel_order` yalnız yönetici rolünü kabul etmektedir;
+- sipariş kalemlerini düzenleyen `staff_adjust_order` yalnız yönetici rolünü kabul etmektedir;
+- kasiyer arayüzünde ürün bazlı ödeme öncesi iptal akışı yoktur.
+
+Bu nedenle stok geri ekleme altyapısı bulunmasına rağmen kararlaştırılan kasiyer operasyonu tamamlanmamıştır.
+
+### 13.4 Doğrulanmış hata ve riskler
+
+#### Kritik: kısmi sipariş düzeltmesinden sonra tam iptalde stok geri dönmeyebilir
+
+Sipariş düzenleme sırasında çıkarılan ürünler `ORDER_CANCEL_RETURN` hareketiyle stoğa eklenmektedir. Daha sonra aynı sipariş tamamen iptal edilirse `return_order_stock` fonksiyonu, siparişte daha önce herhangi bir `ORDER_CANCEL_RETURN` hareketi gördüğü için tüm işlemi sonlandırmaktadır.
+
+Örnek:
+
+```text
+Sipariş: 1 tost + 1 ayran
+Yönetici tostu siparişten çıkardı → tost stoğa döndü.
+Daha sonra kalan ayranla birlikte sipariş tamamen iptal edildi.
+Fonksiyon önceki tost hareketini gördüğü için ayranı stoğa döndürmeyebilir.
+```
+
+Gerekli geliştirme:
+
+- idempotency kontrolü sipariş geneli yerine ürün ve iade edilen miktar bazında yapılmalıdır;
+- her ürün için rezerve edilen, daha önce geri dönen ve hâlâ geri dönmesi gereken miktar hesaplanmalıdır;
+- aynı iptal isteğinin iki kez çalışması çift stok artışına yol açmamalıdır.
+
+#### SQL kabul testinde tanımsız değişken
+
+Stok kabul senaryosu ürün oluştururken `v_cat_id` kullanmaktadır; testin tanımladığı kategori değişkeni ise `v_cat` adındadır. Bu nedenle stok SQL kabul bölümü mevcut hâliyle çalışmayabilir.
+
+Gerekli geliştirme:
+
+- `v_cat_id` kullanımı doğru değişkenle değiştirilmelidir;
+- SQL kabul testi gerçek geçici/local Supabase veritabanında çalıştırılmalıdır;
+- Vitest'in geçmesi, SQL kabul testinin geçtiği anlamına gelmemektedir.
+
+#### Stok hareketi olmayan üründe yanlış hareketlerin gösterilmesi
+
+Stok modalında seçilen ürüne ait hareket bulunamazsa, bileşen seçilen ürün için boş durum göstermek yerine diğer ürünlerin son hareketlerini göstermektedir. Bu durum kullanıcıya yanlış ürünün hareketlerini seçili ürüne aitmiş gibi gösterebilir.
+
+Gerekli geliştirme: seçili ürünün hareketi yoksa yalnızca `Bu ürüne ait stok hareketi yok` mesajı gösterilmelidir.
+
+#### Stok nedeni/açıklaması her işlemde zorunlu değil
+
+Karar belgesinde stok hareketinin nedeninin kayda geçmesi istenmiştir. Mevcut arayüz ve RPC'de açıklama isteğe bağlıdır. Hareket türü temel nedeni verir; ancak sayım farkı, zayi, manuel sıfırlama ve olağan dışı düzeltmeler için ayrıntılı açıklama kaybolabilir.
+
+Önerilen kural:
+
+- yeni teslimatta not isteğe bağlı olabilir;
+- sayım düzeltmesi, zayi, ikram, personel tüketimi ve manuel sıfırlamada açıklama zorunlu olmalıdır;
+- doğrulama hem arayüzde hem RPC içinde yapılmalıdır.
+
+### 13.5 Kısmen tamamlanmış veya eksik stok bağlantıları
+
+#### Hazırlama gerektirmeyen ürün
+
+Ayran/bisküvi gibi ürünlerin mutfak adımını atlayıp doğrudan `READY` olmasını sağlayacak ürün alanı ve sipariş durumu hesabı henüz yoktur. `stock_restock_rule`, ürünün yeniden stoğa konulup konulmayacağını belirler; ürünün hazırlanıp hazırlanmadığını belirlemez.
+
+Gerekli alan örneği: `requiresPreparation` veya eşdeğer bir ürün özelliği.
+
+#### Müşterinin 30 saniyelik iptali
+
+Müşterinin `NEW` durumundaki siparişi ilk 30 saniye içinde iptal etmesi ve stok rezervasyonunun güvenli biçimde geri açılması henüz uygulanmamıştır.
+
+#### Teslim alınmayan sipariş
+
+Teslim saatinden 15 dakika sonra uyarı verme, kasiyer/yönetici tarafından `teslim alınmadı` olarak kesinleştirme ve ürün bazlı stok geri dönüşü henüz uygulanmamıştır.
+
+#### Online sipariş adet sınırları
+
+Kararlaştırılan sınır, online siparişte toplam en fazla 10 ürün ve aynı üründen en fazla 5 adettir. Mevcut müşteri ve SQL sınırı satır başına 50 adettir; toplam 10 sınırı yoktur. Stok miktarı yeterli olduğu sürece daha yüksek adet sipariş edilebilir.
+
+#### Stok raporları
+
+Mevcut rapor ekranı yalnız:
+
+- güncel stok fotoğrafını;
+- son 50 genel stok hareketini
+
+göstermektedir. Rapor tarih filtresi stok hareketlerine uygulanmamaktadır ve stok hareketleri Excel çıktısına dâhil değildir.
+
+Tam raporlama için gerekenler:
+
+- tarih aralığına göre stok hareketi;
+- ürün, kategori, hareket türü ve personel filtresi;
+- dönem başı, giriş, satış/rezervasyon, diğer çıkışlar ve dönem sonu miktarı;
+- zayi, ikram, personel tüketimi ve sayım farkı özetleri;
+- Excel'e stok özeti ve stok hareket sayfaları.
+
+### 13.6 Stok geliştirmesinde korunması gereken doğru teknik yaklaşımlar
+
+- Stok kontrolü yalnız istemciye bırakılmamalı; veritabanı işlemi içinde kalmalıdır.
+- Ürün satırları `FOR UPDATE` ile kilitlenmeye devam etmelidir.
+- Birden fazla ürün kilitlenirken sabit ürün kimliği sırası korunmalıdır; bu, kilitlenme/deadlock riskini azaltır.
+- Stok rezervasyonu ile sipariş oluşturma aynı veritabanı transaction'ında kalmalıdır.
+- Negatif stok veritabanı kısıtı ve RPC kontrolü birlikte korunmalıdır.
+- Stok hareketleri değiştirilemez olmalı; düzeltme yeni ters hareketle yapılmalıdır.
+- Manuel kapatılmış ürün, stok eklenince otomatik açılmamalıdır.
+- Arayüz yetkilendirmesine güvenilmemeli; rol kontrolü RPC içinde uygulanmalıdır.
+
+### 13.7 Gerekli stok test matrisi
+
+#### Veritabanı/entegrasyon testleri
+
+1. Aynı son ürünü iki eşzamanlı sipariş almaya çalıştığında yalnızca biri başarılı olmalıdır.
+2. Yetersiz stokta siparişin tamamı geri alınmalı; yarım sipariş veya yarım stok hareketi kalmamalıdır.
+3. Stok 0 olduğunda ürün otomatik kapanmalı, stok eklenince yalnız otomatik kapanmışsa açılmalıdır.
+4. Manuel kapalı ürüne stok eklemek ürünü satışa açmamalıdır.
+5. `ALWAYS`, `IF_NOT_PREPARING` ve `MANAGER_DECIDES` kuralları `NEW`, `PREPARING` ve `READY` durumlarında ayrı ayrı test edilmelidir.
+6. Kısmi ürün çıkarma sonrasında tam iptal kalan tüm uygun ürünleri tam bir kez stoğa döndürmelidir.
+7. Aynı iptal RPC'sinin tekrar çağrılması çift stok artışına yol açmamalıdır.
+8. Kasiyer normal stok hareketi girebilmeli; manuel `Tükendi` yapamamalıdır.
+9. Mutfak hiçbir stok yönetim RPC'sini kullanamamalıdır.
+10. Online sipariş toplam 10 ve ürün başına 5 adet sınırını aşamamalıdır.
+
+#### Arayüz testleri
+
+1. Kritik ve tükenen ürün rozetleri müşteri, kasa ve yönetici ekranında doğru görünmelidir.
+2. Menü canlı güncellenince sepet stok sınırı güncellenmelidir.
+3. Seçili üründe hareket yoksa başka ürünlerin hareketleri gösterilmemelidir.
+4. Kasiyer ekranında yöneticiye özel stok işlemleri görünmemelidir.
+5. Zorunlu açıklama gereken hareketler açıklamasız gönderilememelidir.
+6. Kısmi iptal sonrası yeni toplam ve stok geri dönüşü doğru gösterilmelidir.
+
+### 13.8 Stok alanında geliştirme işi listesi
+
+Bu liste genel proje önceliğini belirlemez; yalnızca stok alanında bulunan işlerin kapsamını kaydeder.
+
+- Stok iade idempotency hatasını ürün/miktar bazında düzeltmek.
+- SQL kabul testindeki `v_cat_id` hatasını düzeltmek ve testi gerçek local/geçici veritabanında çalıştırmak.
+- Kasiyerin manuel `Tükendi` yetkisini hem arayüzden hem RPC'den kaldırmak.
+- Ödeme sonrası iade akışını son ürün kararına göre kaldırmak/devre dışı bırakmak.
+- Kasiyere ödeme öncesi ürün bazlı ve tam iptal yetkisi eklemek.
+- Müşteri 30 saniyelik iptalini stok rezervasyonuyla birlikte uygulamak.
+- Teslim alınmayan sipariş ve stok geri dönüşü akışını eklemek.
+- Hazırlama gerektirmeyen ürün özelliğini ve otomatik `READY` davranışını eklemek.
+- Online adet sınırlarını toplam 10 ve ürün başına 5 olarak uygulamak.
+- Stok hareketi nedenlerini gerekli işlemlerde zorunlu yapmak.
+- Stok modalındaki yanlış hareket listesi davranışını düzeltmek.
+- Tarih ve filtre destekli ayrıntılı stok raporları ile Excel çıktısı eklemek.
+- Yukarıdaki veritabanı ve arayüz testlerini otomatikleştirmek.
+
