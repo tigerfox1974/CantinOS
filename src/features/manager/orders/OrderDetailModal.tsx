@@ -68,7 +68,12 @@ export function OrderDetailModal({
           <button type="button" className="btn btn-outline-secondary me-auto" onClick={onClose}>
             Kapat
           </button>
-          <button type="button" className="btn btn-outline-warning" onClick={onTogglePriority}>
+          <button
+            type="button"
+            className="btn btn-outline-warning"
+            onClick={onTogglePriority}
+            disabled={!isAdjustable(order.status)}
+          >
             {order.priorityOverride ? 'Önceliği kaldır' : 'Öncelik ver'}
           </button>
           <button
@@ -101,7 +106,7 @@ export function OrderDetailModal({
       <div className="d-flex flex-wrap align-items-center gap-2 mb-3">
         <SourceBadge source={order.source} />
         <OrderStatusBadge status={order.status} />
-        <PaymentStatusBadge status={order.paymentStatus} />
+        <PaymentStatusBadge status={order.paymentStatus} orderStatus={order.status} />
         {order.priorityOverride ? <span className="badge text-bg-warning">Öncelikli</span> : null}
       </div>
 

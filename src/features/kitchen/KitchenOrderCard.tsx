@@ -2,12 +2,14 @@ import { memo } from 'react'
 import { SourceBadge } from '../../components/StatusBadge'
 import { formatDuration, formatTime } from '../../lib/format'
 import type { StaffOrder } from '../../types/domain'
-import { kitchenUrgency, type KitchenThresholds } from './kitchen-utils'
+import type { KitchenUrgency } from './kitchen-utils'
 
 interface KitchenOrderCardProps {
   order: StaffOrder
   elapsedMinutes: number
-  thresholds: KitchenThresholds
+  remainingToTargetMinutes: number | null
+  urgency: KitchenUrgency
+  recentlyUpdated?: boolean
   busy: boolean
   onStart: (orderId: string) => void
   onReady: (orderId: string) => void
@@ -18,14 +20,15 @@ interface KitchenOrderCardProps {
 function KitchenOrderCardBase({
   order,
   elapsedMinutes,
-  thresholds,
+  remainingToTargetMinutes,
+  urgency,
+  recentlyUpdated = false,
   busy,
   onStart,
   onReady,
   onRevert,
   onReportProblem,
 }: KitchenOrderCardProps) {
-  const urgency = order.status === 'READY' ? 'normal' : kitchenUrgency(elapsedMinutes, thresholds)
 
   const cardClassName = [
     'order-card',
@@ -45,6 +48,7 @@ function KitchenOrderCardBase({
           <div className="d-flex align-items-center gap-2 flex-wrap">
             <span className="order-number">#{order.orderNumber}</span>
             <SourceBadge source={order.source} />
+            {recentlyUpdated ? <span className="badge text-bg-info">Güncellendi</span> : null}
           </div>
           <div className="order-meta mt-1">
             <span>{order.deliveryLabel}</span>
@@ -53,8 +57,10 @@ function KitchenOrderCardBase({
           </div>
         </div>
         <div className="text-end">
-          <div className="elapsed" title="Siparişin oluşturulmasından bu yana geçen süre">
-            {formatDuration(elapsedMinutes)}
+          <div className="elapsed" title="Sipariş zamanı">
+            {remainingToTargetMinutes !== null
+              ? `Hedefe ${formatDuration(remainingToTargetMinutes)}`
+              : formatDuration(elapsedMinutes)}
           </div>
           {urgency === 'late' ? <span className="badge text-bg-danger mt-1">Gecikiyor</span> : null}
           {urgency === 'attention' ? <span className="badge text-bg-warning mt-1">Dikkat</span> : null}

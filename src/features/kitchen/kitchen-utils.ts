@@ -63,6 +63,38 @@ export function orderElapsedMinutes(order: StaffOrder, now: Date): number {
   return minutesSince(order.createdAt, now)
 }
 
+export function isScheduledOrder(order: StaffOrder): boolean {
+  if (order.deliveryLabel.toLocaleLowerCase('tr-TR').startsWith('hemen')) return false
+  return toTime(order.targetDeliveryAt) - toTime(order.createdAt) > 60_000
+}
+
+/**
+ * Hemen teslim siparişlerde oluşturulma süresini, ileri teslim saatli siparişlerde
+ * hedef teslim saatine kalan/geçen süreyi dikkate alarak aciliyet durumunu belirler.
+ */
+export function orderUrgencyForOrder(
+  order: StaffOrder,
+  now: Date,
+  thresholds: KitchenThresholds,
+): KitchenUrgency {
+  if (order.status === 'READY' || order.status === 'CANCELLED') return 'normal'
+
+  if (isScheduledOrder(order)) {
+    const minutesPastTarget = Math.floor((now.getTime() - toTime(order.targetDeliveryAt)) / 60_000)
+    if (minutesPastTarget >= 0) return 'late'
+    if (minutesPastTarget >= -thresholds.warningMinutes) return 'attention'
+    return 'normal'
+  }
+
+  return kitchenUrgency(orderElapsedMinutes(order, now), thresholds)
+}
+
+export function orderRemainingToTargetMinutes(order: StaffOrder, now: Date): number | null {
+  if (!isScheduledOrder(order)) return null
+  const diff = Math.ceil((toTime(order.targetDeliveryAt) - now.getTime()) / 60_000)
+  return diff > 0 ? diff : null
+}
+
 /** Sunucudan gelen eşikleri güvenli aralığa çeker; geçersiz değerde varsayılan kullanılır. */
 export function normalizeThresholds(raw: {
   kitchenWarningMinutes: number

@@ -44,7 +44,7 @@ function TrackOrderCard({ order }: { order: TrackingOrder }) {
         <div className="text-end">
           <OrderStatusBadge status={order.status} />
           <div className="mt-1">
-            <PaymentStatusBadge status={order.paymentStatus} />
+            <PaymentStatusBadge status={order.paymentStatus} orderStatus={order.status} />
           </div>
         </div>
       </div>

@@ -25,14 +25,6 @@ export function ReceiptModal({ open, receipt, size, onSizeChange, onClose }: Rec
           </button>
           <button
             type="button"
-            className="btn btn-outline-primary"
-            onClick={() => window.print()}
-            disabled={!receipt}
-          >
-            Yeniden Yazdır
-          </button>
-          <button
-            type="button"
             className="btn btn-primary"
             onClick={() => window.print()}
             disabled={!receipt}

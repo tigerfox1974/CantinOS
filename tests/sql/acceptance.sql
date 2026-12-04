@@ -352,6 +352,27 @@ begin
     end if;
   end;
 
+  ------------------------------------------------------------------
+  -- 12) Aşama 1: kategori ikonu ve kasiyer aktif sipariş görünürlüğü
+  ------------------------------------------------------------------
+  update public.categories set icon = '🥪' where id = v_cat_id;
+  if not exists (
+    select 1
+      from jsonb_array_elements(public.staff_categories_admin(v_manager)) c
+     where c ->> 'id' = v_cat_id::text
+       and c ->> 'icon' = '🥪'
+  ) then
+    raise exception 'KABUL BAŞARISIZ: staff_categories_admin icon alanını döndürmedi.';
+  end if;
+
+  if not exists (
+    select 1
+      from jsonb_array_elements(public.staff_orders(v_cashier, 'ACTIVE', null)) o
+     where o ->> 'status' in ('NEW', 'PREPARING', 'READY')
+  ) then
+    raise exception 'KABUL BAŞARISIZ: kasiyer aktif siparişleri göremedi.';
+  end if;
+
   raise notice 'TÜM SQL KABUL SENARYOLARI GEÇTİ.';
 end $$;
 

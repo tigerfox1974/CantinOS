@@ -5,6 +5,8 @@ import {
   groupKitchenOrders,
   kitchenUrgency,
   normalizeThresholds,
+  orderRemainingToTargetMinutes,
+  orderUrgencyForOrder,
   sortKitchenOrders,
 } from './kitchen-utils'
 
@@ -69,5 +71,37 @@ describe('mutfak yardımcı fonksiyonları', () => {
     const norm = normalizeThresholds({ kitchenWarningMinutes: 0, kitchenLateMinutes: -5 })
     expect(norm.warningMinutes).toBe(1)
     expect(norm.lateMinutes).toBe(2)
+  })
+
+  it('ileri saatli siparişlerde hedef saate göre aciliyet hesaplar', () => {
+    const now = new Date('2026-12-04T09:30:00Z')
+    const scheduledOrder = mockOrder({
+      deliveryLabel: 'Öğle Arası',
+      createdAt: '2026-12-04T09:00:00Z', // 30 dk önce verilmiş
+      targetDeliveryAt: '2026-12-04T12:20:00Z', // Hedefe ~2 saat 50 dk var
+    })
+    expect(orderUrgencyForOrder(scheduledOrder, now, DEFAULT_THRESHOLDS)).toBe('normal')
+    expect(orderRemainingToTargetMinutes(scheduledOrder, now)).toBe(170)
+
+    const nearTarget = mockOrder({
+      deliveryLabel: 'Öğle Arası',
+      createdAt: '2026-12-04T09:00:00Z',
+      targetDeliveryAt: '2026-12-04T09:33:00Z', // Hedefe 3 dk kaldı
+    })
+    expect(orderUrgencyForOrder(nearTarget, now, DEFAULT_THRESHOLDS)).toBe('attention')
+
+    const pastTarget = mockOrder({
+      deliveryLabel: 'Öğle Arası',
+      createdAt: '2026-12-04T09:00:00Z',
+      targetDeliveryAt: '2026-12-04T09:29:00Z', // Hedef saat 1 dk geçti
+    })
+    expect(orderUrgencyForOrder(pastTarget, now, DEFAULT_THRESHOLDS)).toBe('late')
+
+    const immediateLate = mockOrder({
+      deliveryLabel: 'Hemen',
+      createdAt: '2026-12-04T09:15:00Z',
+      targetDeliveryAt: '2026-12-04T09:15:00Z',
+    })
+    expect(orderUrgencyForOrder(immediateLate, now, DEFAULT_THRESHOLDS)).toBe('late')
   })
 })

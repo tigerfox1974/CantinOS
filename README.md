@@ -178,6 +178,8 @@ Gerekirse:
 
 ```bash
 npx supabase secrets set SUPABASE_SERVICE_ROLE_KEY=<service-role-key> --project-ref <proje-ref>
+# Canlı yayında CORS'u yalnızca Vercel alan adınıza kısıtlamak için (isteğe bağlı):
+npx supabase secrets set ALLOWED_ORIGIN=https://<alan-adiniz>.vercel.app --project-ref <proje-ref>
 ```
 
 > `SUPABASE_SERVICE_ROLE_KEY` yalnız Edge Function sunucu ortamında bulunur. Vite `.env` dosyasına veya Vercel ortam değişkenlerine **eklenmez**.

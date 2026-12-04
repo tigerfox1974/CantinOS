@@ -32,7 +32,9 @@ function scheduleNewOrderPattern(context: AudioContext): void {
 
 export interface KitchenSoundControls {
   enabled: boolean
+  needsInteraction: boolean
   toggle: () => void
+  unlockSound: () => void
   playNewOrderBeep: () => void
 }
 
@@ -44,6 +46,7 @@ export interface KitchenSoundControls {
  */
 export function useKitchenSound(): KitchenSoundControls {
   const [enabled, setEnabled] = useState<boolean>(() => readSoundPreference())
+  const [unlocked, setUnlocked] = useState<boolean>(false)
   const contextRef = useRef<AudioContext | null>(null)
 
   const ensureContext = useCallback((): AudioContext | null => {
@@ -56,14 +59,41 @@ export function useKitchenSound(): KitchenSoundControls {
       }
     }
     const context = contextRef.current
-    if (context.state === 'suspended') void context.resume()
+    if (context.state === 'running') {
+      setUnlocked(true)
+    } else if (context.state === 'suspended') {
+      void context
+        .resume()
+        .then(() => setUnlocked(true))
+        .catch(() => undefined)
+    }
     return context
   }, [])
+
+  const unlockSound = useCallback(() => {
+    const context = ensureContext()
+    if (!context) return
+    if (context.state === 'running') {
+      setUnlocked(true)
+      scheduleNewOrderPattern(context)
+    } else {
+      void context
+        .resume()
+        .then(() => {
+          setUnlocked(true)
+          scheduleNewOrderPattern(context)
+        })
+        .catch(() => undefined)
+    }
+  }, [ensureContext])
 
   const playNewOrderBeep = useCallback(() => {
     if (!enabled) return
     const context = contextRef.current
-    if (!context || context.state !== 'running') return
+    if (!context || context.state !== 'running') {
+      setUnlocked(false)
+      return
+    }
     scheduleNewOrderPattern(context)
   }, [enabled])
 
@@ -78,12 +108,17 @@ export function useKitchenSound(): KitchenSoundControls {
       if (context.state === 'suspended') {
         void context
           .resume()
-          .then(() => scheduleNewOrderPattern(context))
+          .then(() => {
+            setUnlocked(true)
+            scheduleNewOrderPattern(context)
+          })
           .catch(() => undefined)
       } else {
+        setUnlocked(true)
         scheduleNewOrderPattern(context)
       }
     } else {
+      setUnlocked(false)
       const context = contextRef.current
       if (context && context.state === 'running') void context.suspend()
     }
@@ -91,11 +126,14 @@ export function useKitchenSound(): KitchenSoundControls {
 
   // Ses tercihi açıkken ilk kullanıcı etkileşiminde AudioContext'i hazırla.
   useEffect(() => {
-    if (!enabled) return
+    if (!enabled) {
+      setUnlocked(false)
+      return
+    }
 
     const unlock = () => {
       const context = ensureContext()
-      if (context && context.state === 'suspended') void context.resume()
+      if (context && context.state === 'running') setUnlocked(true)
     }
 
     window.addEventListener('pointerdown', unlock, { once: true })
@@ -115,5 +153,5 @@ export function useKitchenSound(): KitchenSoundControls {
     }
   }, [])
 
-  return { enabled, toggle, playNewOrderBeep }
+  return { enabled, needsInteraction: enabled && !unlocked, toggle, unlockSound, playNewOrderBeep }
 }

@@ -7,22 +7,39 @@ import { createClient } from 'npm:@supabase/supabase-js@2'
 const MAX_BYTES = 3 * 1024 * 1024
 const BUCKET = 'product-images'
 
-const CORS_HEADERS: Record<string, string> = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'POST, OPTIONS',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-staff-token',
-  'Access-Control-Max-Age': '86400',
+function buildCorsHeaders(request: Request): Record<string, string> {
+  const configured = (Deno.env.get('ALLOWED_ORIGIN') ?? '').trim()
+  let allowOrigin = '*'
+  if (configured.length > 0) {
+    const allowedList = configured
+      .split(',')
+      .map((item) => item.trim())
+      .filter(Boolean)
+    const reqOrigin = request.headers.get('origin') ?? ''
+    if (allowedList.includes(reqOrigin)) {
+      allowOrigin = reqOrigin
+    } else {
+      allowOrigin = allowedList[0] ?? '*'
+    }
+  }
+  return {
+    'Access-Control-Allow-Origin': allowOrigin,
+    'Access-Control-Allow-Methods': 'POST, OPTIONS',
+    'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-staff-token',
+    'Access-Control-Max-Age': '86400',
+    Vary: 'Origin',
+  }
 }
 
-function json(body: unknown, status = 200): Response {
+function json(body: unknown, status = 200, corsHeaders: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { ...CORS_HEADERS, 'Content-Type': 'application/json; charset=utf-8' },
+    headers: { ...corsHeaders, 'Content-Type': 'application/json; charset=utf-8' },
   })
 }
 
-function fail(message: string, status = 400): Response {
-  return json({ error: message }, status)
+function fail(message: string, status = 400, corsHeaders: Record<string, string> = {}): Response {
+  return json({ error: message }, status, corsHeaders)
 }
 
 function hasPngSignature(bytes: Uint8Array): boolean {
@@ -35,12 +52,14 @@ function hasJpegSignature(bytes: Uint8Array): boolean {
 }
 
 Deno.serve(async (request: Request) => {
+  const corsHeaders = buildCorsHeaders(request)
+
   if (request.method === 'OPTIONS') {
-    return new Response('ok', { headers: CORS_HEADERS })
+    return new Response('ok', { headers: corsHeaders })
   }
 
   if (request.method !== 'POST') {
-    return fail('Yalnız POST isteği kabul edilir.', 405)
+    return fail('Yalnız POST isteği kabul edilir.', 405, corsHeaders)
   }
 
   const supabaseUrl = Deno.env.get('SUPABASE_URL')
@@ -49,12 +68,12 @@ Deno.serve(async (request: Request) => {
 
   if (!supabaseUrl || !anonKey || !serviceKey) {
     console.error('upload-product-image: eksik ortam değişkeni')
-    return fail('Görsel yükleme servisi yapılandırılmamış.', 500)
+    return fail('Görsel yükleme servisi yapılandırılmamış.', 500, corsHeaders)
   }
 
   const staffToken = request.headers.get('x-staff-token') ?? ''
   if (staffToken.length < 32) {
-    return fail('Oturum doğrulanamadı. Lütfen yeniden giriş yapın.', 401)
+    return fail('Oturum doğrulanamadı. Lütfen yeniden giriş yapın.', 401, corsHeaders)
   }
 
   // Personel oturumunu RPC üzerinden doğrula (servis anahtarı kullanmadan).
@@ -65,27 +84,27 @@ Deno.serve(async (request: Request) => {
   const { data: staff, error: authError } = await authClient.rpc('staff_me', { p_token: staffToken })
 
   if (authError || !staff || staff.role !== 'MANAGER') {
-    return fail('Bu işlem için yetkiniz yok.', 403)
+    return fail('Bu işlem için yetkiniz yok.', 403, corsHeaders)
   }
 
   let form: FormData
   try {
     form = await request.formData()
   } catch {
-    return fail('Dosya okunamadı.', 400)
+    return fail('Dosya okunamadı.', 400, corsHeaders)
   }
 
   const file = form.get('file')
   if (!(file instanceof File)) {
-    return fail('Görsel dosyası seçmelisiniz.', 400)
+    return fail('Görsel dosyası seçmelisiniz.', 400, corsHeaders)
   }
 
   if (file.size === 0 || file.size > MAX_BYTES) {
-    return fail('Görsel en fazla 3 MB olabilir.', 413)
+    return fail('Görsel en fazla 3 MB olabilir.', 413, corsHeaders)
   }
 
   if (file.type !== 'image/png' && file.type !== 'image/jpeg') {
-    return fail('Yalnız PNG ve JPEG görseller yüklenebilir.', 415)
+    return fail('Yalnız PNG ve JPEG görseller yüklenebilir.', 415, corsHeaders)
   }
 
   const bytes = new Uint8Array(await file.arrayBuffer())
@@ -93,11 +112,11 @@ Deno.serve(async (request: Request) => {
   const isJpeg = hasJpegSignature(bytes)
 
   if (!isPng && !isJpeg) {
-    return fail('Dosya içeriği geçerli bir PNG veya JPEG değil.', 415)
+    return fail('Dosya içeriği geçerli bir PNG veya JPEG değil.', 415, corsHeaders)
   }
 
   if ((file.type === 'image/png' && !isPng) || (file.type === 'image/jpeg' && !isJpeg)) {
-    return fail('Dosya türü ile içerik birbiriyle uyuşmuyor.', 415)
+    return fail('Dosya türü ile içerik birbiriyle uyuşmuyor.', 415, corsHeaders)
   }
 
   const extension = isPng ? 'png' : 'jpg'
@@ -113,14 +132,14 @@ Deno.serve(async (request: Request) => {
 
   if (uploadError) {
     console.error('upload-product-image: storage hatası', uploadError.message)
-    return fail('Görsel yüklenemedi. Lütfen tekrar deneyin.', 500)
+    return fail('Görsel yüklenemedi. Lütfen tekrar deneyin.', 500, corsHeaders)
   }
 
   const { data: publicUrlData } = adminClient.storage.from(BUCKET).getPublicUrl(objectPath)
 
   if (!publicUrlData?.publicUrl) {
-    return fail('Görsel adresi oluşturulamadı.', 500)
+    return fail('Görsel adresi oluşturulamadı.', 500, corsHeaders)
   }
 
-  return json({ url: publicUrlData.publicUrl })
+  return json({ url: publicUrlData.publicUrl }, 200, corsHeaders)
 })

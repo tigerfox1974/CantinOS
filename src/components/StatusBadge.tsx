@@ -64,7 +64,16 @@ export function OrderStatusBadge({ status }: { status: OrderStatus }) {
   return <span className={`badge ${ORDER_CLASSES[status] ?? 'text-bg-secondary'}`}>{orderStatusLabel(status)}</span>
 }
 
-export function PaymentStatusBadge({ status }: { status: PaymentStatus }) {
+export function PaymentStatusBadge({
+  status,
+  orderStatus,
+}: {
+  status: PaymentStatus
+  orderStatus?: OrderStatus
+}) {
+  if (orderStatus === 'CANCELLED' && status === 'WAITING') {
+    return <span className="badge text-bg-secondary">Ödeme alınmadı</span>
+  }
   return <span className={`badge ${PAYMENT_CLASSES[status] ?? 'text-bg-secondary'}`}>{PAYMENT_LABELS[status] ?? status}</span>
 }
 

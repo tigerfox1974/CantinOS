@@ -779,7 +779,7 @@ export function ReportsTab({ token }: { token: string }) {
                               <OrderStatusBadge status={order.status} />
                             </td>
                             <td>
-                              <PaymentStatusBadge status={order.paymentStatus} />
+                              <PaymentStatusBadge status={order.paymentStatus} orderStatus={order.status} />
                             </td>
                             <td>{order.customerName ?? '—'}</td>
                             <td className="text-end text-tabular">

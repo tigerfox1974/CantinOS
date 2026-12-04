@@ -15,9 +15,25 @@ import {
   groupKitchenOrders,
   normalizeThresholds,
   orderElapsedMinutes,
+  orderRemainingToTargetMinutes,
+  orderUrgencyForOrder,
   type KitchenColumns,
   type KitchenThresholds,
 } from './kitchen-utils'
+
+interface KitchenAlert {
+  id: string
+  kind: 'cancelled' | 'updated'
+  orderNumber: number
+  message: string
+}
+
+function buildOrderContentSignature(order: StaffOrder): string {
+  const itemsSig = order.items
+    .map((i) => `${i.productId}:${i.quantity}:${i.lineNote ?? ''}`)
+    .join('|')
+  return `${order.deliveryLabel}::${order.generalNote ?? ''}::${itemsSig}`
+}
 
 const COLUMN_META: Array<{ key: keyof KitchenColumns; title: string; badgeClass: string }> = [
   { key: 'newOrders', title: 'Yeni Siparişler', badgeClass: 'text-bg-info' },
@@ -39,6 +55,8 @@ export function KitchenPage() {
   const [actionError, setActionError] = useState<string | null>(null)
   const [revertOrder, setRevertOrder] = useState<OrderRef | null>(null)
   const [problemOrder, setProblemOrder] = useState<OrderRef | null>(null)
+  const [kitchenAlerts, setKitchenAlerts] = useState<KitchenAlert[]>([])
+  const [updatedOrderIds, setUpdatedOrderIds] = useState<string[]>([])
 
   const now = useClock(1000)
   const sound = useKitchenSound()
@@ -66,10 +84,15 @@ export function KitchenPage() {
     }
   }, [token])
 
-  const orders = useMemo(() => data ?? [], [data])
+  const orders = useMemo(
+    () => (data ?? []).filter((o) => o.status !== 'CANCELLED'),
+    [data],
+  )
   const columns = useMemo(() => groupKitchenOrders(orders), [orders])
 
   const seenNewNumbersRef = useRef<Set<number> | null>(null)
+  const prevSnapshotRef = useRef<Map<string, { status: StaffOrder['status']; sig: string }> | null>(null)
+  const alertedCancelIdsRef = useRef<Set<string>>(new Set())
   const { playNewOrderBeep } = sound
 
   useEffect(() => {
@@ -77,12 +100,72 @@ export function KitchenPage() {
     const newNumbers = data.filter((order) => order.status === 'NEW').map((order) => order.orderNumber)
     if (seenNewNumbersRef.current === null) {
       seenNewNumbersRef.current = new Set(newNumbers)
+    } else {
+      const seen = seenNewNumbersRef.current
+      const hasNewOrder = newNumbers.some((orderNumber) => !seen.has(orderNumber))
+      for (const orderNumber of newNumbers) seen.add(orderNumber)
+      if (hasNewOrder) playNewOrderBeep()
+    }
+
+    const nextSnapshot = new Map<string, { status: StaffOrder['status']; sig: string }>()
+    const nextAlerts: KitchenAlert[] = []
+    const newlyUpdatedIds: string[] = []
+
+    if (prevSnapshotRef.current === null) {
+      for (const o of data) {
+        if (o.status === 'CANCELLED') {
+          alertedCancelIdsRef.current.add(o.id)
+        } else {
+          nextSnapshot.set(o.id, { status: o.status, sig: buildOrderContentSignature(o) })
+        }
+      }
+      prevSnapshotRef.current = nextSnapshot
       return
     }
-    const seen = seenNewNumbersRef.current
-    const hasNewOrder = newNumbers.some((orderNumber) => !seen.has(orderNumber))
-    for (const orderNumber of newNumbers) seen.add(orderNumber)
-    if (hasNewOrder) playNewOrderBeep()
+
+    const prevMap = prevSnapshotRef.current
+    for (const o of data) {
+      if (o.status === 'CANCELLED') {
+        if (!alertedCancelIdsRef.current.has(o.id)) {
+          alertedCancelIdsRef.current.add(o.id)
+          const wasActive = prevMap.has(o.id)
+          if (wasActive) {
+            nextAlerts.push({
+              id: `cancel-${o.id}`,
+              kind: 'cancelled',
+              orderNumber: o.orderNumber,
+              message: `#${o.orderNumber} numaralı sipariş İPTAL EDİLDİ — hazırlamayı durdurun.${
+                o.cancellationReason ? ` (${o.cancellationReason})` : ''
+              }`,
+            })
+          }
+        }
+        continue
+      }
+
+      const sig = buildOrderContentSignature(o)
+      const prev = prevMap.get(o.id)
+      if (prev && (o.status === 'NEW' || o.status === 'PREPARING') && prev.sig !== sig) {
+        newlyUpdatedIds.push(o.id)
+        nextAlerts.push({
+          id: `update-${o.id}-${Date.now()}`,
+          kind: 'updated',
+          orderNumber: o.orderNumber,
+          message: `#${o.orderNumber} numaralı siparişin içeriği güncellendi — kalemleri kontrol edin.`,
+        })
+      }
+      nextSnapshot.set(o.id, { status: o.status, sig })
+    }
+
+    prevSnapshotRef.current = nextSnapshot
+
+    if (newlyUpdatedIds.length > 0) {
+      setUpdatedOrderIds((curr) => Array.from(new Set([...curr, ...newlyUpdatedIds])))
+    }
+    if (nextAlerts.length > 0) {
+      setKitchenAlerts((curr) => [...nextAlerts, ...curr].slice(0, 6))
+      playNewOrderBeep()
+    }
   }, [data, playNewOrderBeep])
 
   const changeStatus = useCallback(
@@ -176,6 +259,41 @@ export function KitchenPage() {
         }
       />
 
+      {sound.needsInteraction ? (
+        <div
+          className="alert alert-warning d-flex flex-wrap align-items-center justify-content-between gap-2"
+          role="status"
+        >
+          <span>
+            🔇 Tarayıcı ses izni bekliyor — yeni siparişlerde sesli uyarı çalması için ekrana dokunun.
+          </span>
+          <button type="button" className="btn btn-sm btn-warning" onClick={sound.unlockSound}>
+            Sesi Etkinleştir
+          </button>
+        </div>
+      ) : null}
+
+      {kitchenAlerts.map((alert) => (
+        <div
+          key={alert.id}
+          className={`alert ${
+            alert.kind === 'cancelled' ? 'alert-danger' : 'alert-info'
+          } d-flex flex-wrap align-items-center justify-content-between gap-2`}
+          role="alert"
+        >
+          <span className="fw-semibold">
+            {alert.kind === 'cancelled' ? '🚫 ' : '✏️ '}
+            {alert.message}
+          </span>
+          <button
+            type="button"
+            className="btn-close"
+            aria-label="Bildirimi kapat"
+            onClick={() => setKitchenAlerts((curr) => curr.filter((a) => a.id !== alert.id))}
+          />
+        </div>
+      ))}
+
       {error ? (
         <ErrorAlert
           message={error}
@@ -215,7 +333,9 @@ export function KitchenPage() {
                         key={order.id}
                         order={order}
                         elapsedMinutes={orderElapsedMinutes(order, now)}
-                        thresholds={thresholds}
+                        remainingToTargetMinutes={orderRemainingToTargetMinutes(order, now)}
+                        urgency={orderUrgencyForOrder(order, now, thresholds)}
+                        recentlyUpdated={updatedOrderIds.includes(order.id)}
                         busy={busyOrderId === order.id}
                         onStart={handleStart}
                         onReady={handleReady}

@@ -41,7 +41,7 @@ export function OrderListCard({
           <span className="fw-bold fs-5 text-tabular">#{order.orderNumber}</span>
           <SourceBadge source={order.source} />
           <OrderStatusBadge status={order.status} />
-          <PaymentStatusBadge status={order.paymentStatus} />
+          <PaymentStatusBadge status={order.paymentStatus} orderStatus={order.status} />
           {order.priorityOverride ? <span className="badge text-bg-warning">Öncelikli</span> : null}
           {problemCount > 0 ? (
             <span className="badge text-bg-danger">{problemCount} açık sorun</span>
@@ -79,7 +79,12 @@ export function OrderListCard({
         <button type="button" className="btn btn-sm btn-outline-secondary" onClick={onOpenDetail}>
           Detay
         </button>
-        <button type="button" className="btn btn-sm btn-outline-warning" onClick={onTogglePriority}>
+        <button
+          type="button"
+          className="btn btn-sm btn-outline-warning"
+          onClick={onTogglePriority}
+          disabled={adjustDisabled}
+        >
           {order.priorityOverride ? 'Önceliği kaldır' : 'Öncelik ver'}
         </button>
         <button

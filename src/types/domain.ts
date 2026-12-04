@@ -262,6 +262,9 @@ export interface DailySummary {
   revenue: number
   cashCollections: number
   cardCollections: number
+  deliveredCashCollections?: number
+  deliveredCardCollections?: number
+  undeliveredPaidTotal?: number
   refunds: number
   averagePrepMinutes: number | null
   cashDifference: number | null

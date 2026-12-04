@@ -151,8 +151,24 @@ export function OverviewTab({ token }: { token: string }) {
           hint={data.refunds > 0 ? `İade: ${formatMoney(data.refunds)}` : undefined}
         />
         <StatCard label="Bugünkü ciro" value={formatMoney(data.revenue)} />
-        <StatCard label="Nakit tahsilat" value={formatMoney(data.cashCollections)} />
-        <StatCard label="Kart tahsilat" value={formatMoney(data.cardCollections)} />
+        <StatCard
+          label="Nakit tahsilat"
+          value={formatMoney(data.cashCollections)}
+          hint={
+            typeof data.deliveredCashCollections === 'number'
+              ? `Teslim edilen: ${formatMoney(data.deliveredCashCollections)}`
+              : undefined
+          }
+        />
+        <StatCard
+          label="Kart tahsilat"
+          value={formatMoney(data.cardCollections)}
+          hint={
+            typeof data.deliveredCardCollections === 'number'
+              ? `Teslim edilen: ${formatMoney(data.deliveredCardCollections)}`
+              : undefined
+          }
+        />
         <StatCard label="Ortalama hazırlık süresi" value={formatDuration(data.averagePrepMinutes)} />
         <StatCard
           label="Günlük kasa farkı"
@@ -178,7 +194,11 @@ export function OverviewTab({ token }: { token: string }) {
       </div>
 
       <p className="small text-body-secondary mt-3 mb-0">
-        Tahsilat, ödemesi alınmış siparişlerin toplamıdır. Ciro ise teslim edilmiş siparişlerin toplamıdır.
+        Tahsilat, ödemesi alınmış siparişlerin toplamıdır. Ciro ve gün sonu kasa kapanışı ise yalnızca teslim
+        edilmiş siparişlerin toplamını esas alır.
+        {(data.undeliveredPaidTotal ?? 0) > 0.005
+          ? ` Teslim bekleyen peşin ödemeler: ${formatMoney(data.undeliveredPaidTotal ?? 0)}.`
+          : ''}
       </p>
 
       <div className="surface-card p-3 p-lg-4 mt-4">

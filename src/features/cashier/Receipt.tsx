@@ -22,7 +22,7 @@ export function Receipt({ receipt, size }: ReceiptProps) {
         <tbody>
           {receipt.items.map((item, index) => (
             <tr key={`${item.productName}-${index}`}>
-              <td className="qty">{item.quantity}</td>
+              <td className="qty">{item.quantity} ×</td>
               <td>
                 <div>{item.productName}</div>
                 <div>Birim: {formatMoney(item.unitPrice)}</div>

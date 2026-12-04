@@ -189,4 +189,54 @@ describe('yerel mock rpc motoru', () => {
     const afterRefund = await staffAdminApi.adminProducts(manager.token)
     expect(afterRefund.find((p) => p.id === ayran.id)!.stockQuantity).toBe(ayran.stockQuantity)
   })
+
+  it('Aşama 1: spam, hatalı giriş kilidi, mutfak iptal görünürlüğü ve özet iade tutarlarını uygular', async () => {
+    const manager = await staffAuthApi.login('yonetici@cantinos.demo', 'Yonetici123!')
+    const kitchen = await staffAuthApi.login('mutfak@cantinos.demo', 'Mutfak123!')
+    const cashier = await staffAuthApi.login('kasa@cantinos.demo', 'Kasa123!')
+
+    const menu = await publicApi.getMenu()
+    const su = menu.categories.flatMap((c) => c.products).find((p) => p.name === 'Su')!
+
+    // 1. Aynı telefonla en fazla 5 aktif/ardışık online sipariş açılabilir
+    const createdIds: string[] = []
+    for (let i = 0; i < 5; i++) {
+      const res = await publicApi.createOnlineOrder({
+        customerName: `Spam Test ${i}`,
+        customerPhone: '0555 888 7766',
+        delivery: { type: 'NOW' },
+        items: [{ productId: su.id, quantity: 1 }],
+      })
+      createdIds.push(res.orderId)
+    }
+
+    await expect(
+      publicApi.createOnlineOrder({
+        customerName: 'Spam Test 6',
+        customerPhone: '05558887766',
+        delivery: { type: 'NOW' },
+        items: [{ productId: su.id, quantity: 1 }],
+      }),
+    ).rejects.toThrow(/çok fazla aktif veya ardışık sipariş/i)
+
+    // 2. Kasiyer NEW siparişleri de aktif listede görür
+    const cashierOrders = await staffOrderApi.list(cashier.token)
+    expect(cashierOrders.some((o) => o.id === createdIds[0] && o.status === 'NEW')).toBe(true)
+
+    // 3. Yönetici siparişi iptal edince mutfak yakın iptali bildirim için görür
+    await staffOrderApi.cancel(manager.token, createdIds[0], 'Test iptali')
+    const kitchenOrders = await staffOrderApi.list(kitchen.token)
+    const cancelledInKitchen = kitchenOrders.find((o) => o.id === createdIds[0])
+    expect(cancelledInKitchen?.status).toBe('CANCELLED')
+
+    // 4. 5 hatalı giriş denemesi hesabı geçici kilitler
+    for (let i = 0; i < 5; i++) {
+      await expect(staffAuthApi.login('kasa@cantinos.demo', 'yanlis-parola')).rejects.toThrow(
+        /E-posta veya parola hatalı/i,
+      )
+    }
+    await expect(staffAuthApi.login('kasa@cantinos.demo', 'Kasa123!')).rejects.toThrow(
+      /Çok fazla hatalı giriş denemesi/i,
+    )
+  })
 })

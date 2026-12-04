@@ -56,12 +56,15 @@ export function ReadyOrdersPanel({
   const cashInsufficient = cashOrder !== null && !isCashSufficient(cashReceivedValue, cashRemaining)
 
   const readyCount = useMemo(() => orders.filter((o) => o.status === 'READY').length, [orders])
-  const preparingCount = useMemo(() => orders.filter((o) => o.status === 'PREPARING').length, [orders])
+  const preparingCount = useMemo(
+    () => orders.filter((o) => o.status === 'NEW' || o.status === 'PREPARING').length,
+    [orders],
+  )
 
   const filteredOrders = useMemo(() => {
     return orders.filter((order) => {
       if (tabFilter === 'READY' && order.status !== 'READY') return false
-      if (tabFilter === 'PREPARING' && order.status !== 'PREPARING') return false
+      if (tabFilter === 'PREPARING' && order.status !== 'PREPARING' && order.status !== 'NEW') return false
 
       if (searchQuery.trim().length > 0) {
         const query = searchQuery.trim().toLocaleLowerCase('tr-TR')
@@ -150,11 +153,8 @@ export function ReadyOrdersPanel({
     const targetOrder = deliverOrder
     try {
       await staffOrderApi.setStatus(token, targetOrder.id, 'DELIVERED')
-      const receipt = buildOrderReceipt(targetOrder, cashierName)
       setDeliverOrder(null)
       await onChanged()
-      // Teslim edilen her siparişte fiş ekranını otomatik aç
-      onShowReceipt(receipt)
     } catch (cause) {
       setError(toUserMessage(cause))
       setDeliverOrder(null)
@@ -338,7 +338,7 @@ export function ReadyOrdersPanel({
                     <span className="order-number">#{order.orderNumber}</span>
                     <SourceBadge source={order.source} />
                     <OrderStatusBadge status={order.status} />
-                    <PaymentStatusBadge status={order.paymentStatus} />
+                    <PaymentStatusBadge status={order.paymentStatus} orderStatus={order.status} />
                   </div>
                   <div className="small muted mt-1">
                     {order.customerName ? (
@@ -542,11 +542,11 @@ export function ReadyOrdersPanel({
         message={
           deliverOrder ? (
             <div>
-              <strong>#{deliverOrder.orderNumber}</strong> numaralı sipariş teslim edilsin ve fişi açılsın mı?
+              <strong>#{deliverOrder.orderNumber}</strong> numaralı sipariş teslim edilsin mi?
             </div>
           ) : null
         }
-        confirmLabel="Teslim Et & Fiş Aç"
+        confirmLabel="Teslim Et"
         variant="success"
         busy={busy}
         onConfirm={() => void confirmDelivered()}

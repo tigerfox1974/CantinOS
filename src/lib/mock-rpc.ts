@@ -49,6 +49,7 @@ interface MockStore {
   trackingTokens: Record<string, string>
   cashClosings: CashClosing[]
   stockMovements: StockMovement[]
+  loginAttempts: Record<string, { failedCount: number; lockedUntil: number; updatedAt: number }>
   kitchenWarningMinutes: number
   kitchenLateMinutes: number
   onlineOrderingEnabled: boolean
@@ -73,6 +74,7 @@ function loadInitialStore(): MockStore {
     trackingTokens: tokens,
     cashClosings: [],
     stockMovements: [],
+    loginAttempts: {},
     kitchenWarningMinutes: 5,
     kitchenLateMinutes: 10,
     onlineOrderingEnabled: true,
@@ -121,6 +123,7 @@ function getStore(): MockStore {
         // Personel hesaplarını her zaman güncel kod tanımlarıyla eşitle
         memoryStore.staffAccounts = INITIAL_STAFF_ACCOUNTS
         memoryStore.stockMovements = memoryStore.stockMovements ?? []
+        memoryStore.loginAttempts = memoryStore.loginAttempts ?? {}
         memoryStore.products = (memoryStore.products ?? []).map((p) => {
           const fallback = INITIAL_PRODUCTS.find((ip) => ip.id === p.id)
           return {
@@ -371,6 +374,23 @@ export async function mockRpc<T>(name: string, params: Record<string, unknown> =
       if (!customerPhone) throw new AppError('Telefon numarası zorunludur.')
       if (rawItems.length === 0) throw new AppError('Sepetiniz boş.')
 
+      const phoneDigits = customerPhone.replace(/\D/g, '')
+      if (phoneDigits.length >= 7) {
+        const recentCount = store.orders.filter((o) => {
+          if (o.source !== 'ONLINE') return false
+          const oDigits = (o.customerPhone ?? '').replace(/\D/g, '')
+          if (oDigits !== phoneDigits) return false
+          const isActive = o.status === 'NEW' || o.status === 'PREPARING' || o.status === 'READY'
+          const isRecent = now.getTime() - new Date(o.createdAt).getTime() < 5 * 60 * 1000
+          return isActive || isRecent
+        }).length
+        if (recentCount >= 5) {
+          throw new AppError(
+            'Bu telefon numarası ile çok fazla aktif veya ardışık sipariş var. Lütfen biraz bekleyin.',
+          )
+        }
+      }
+
       let totalAmount = 0
       const items = rawItems.map((item) => {
         const product = store.products.find((p) => p.id === item.productId)
@@ -515,6 +535,14 @@ export async function mockRpc<T>(name: string, params: Record<string, unknown> =
     case 'staff_login': {
       const email = String(params.p_email || '').trim().toLowerCase()
       const password = String(params.p_password || '')
+      if (!email || !password) {
+        throw new AppError('E-posta ve parola zorunludur.')
+      }
+
+      const attempt = store.loginAttempts[email]
+      if (attempt && attempt.lockedUntil > now.getTime()) {
+        throw new AppError('Çok fazla hatalı giriş denemesi. Lütfen 1 dakika sonra tekrar deneyin.')
+      }
 
       const normalize = (val: string) => val.replace('@okulbufesi.demo', '@cantinos.demo').toLowerCase()
       const normalizedInput = normalize(email)
@@ -527,8 +555,18 @@ export async function mockRpc<T>(name: string, params: Record<string, unknown> =
       })
 
       if (!account) {
+        const expiredWindow = !attempt || now.getTime() - attempt.updatedAt > 5 * 60 * 1000
+        const nextFailed = expiredWindow ? 1 : attempt.failedCount + 1
+        store.loginAttempts[email] = {
+          failedCount: nextFailed >= 5 ? 0 : nextFailed,
+          lockedUntil: nextFailed >= 5 ? now.getTime() + 60 * 1000 : 0,
+          updatedAt: now.getTime(),
+        }
+        persistStore()
         throw new AppError('E-posta veya parola hatalı.')
       }
+
+      delete store.loginAttempts[email]
 
       const token = `session-token-${account.id}-${Date.now()}`
       const expiresAt = new Date(now.getTime() + 12 * 60 * 60 * 1000).toISOString()
@@ -574,7 +612,20 @@ export async function mockRpc<T>(name: string, params: Record<string, unknown> =
 
       let list = [...store.orders]
 
-      if (mode === 'ACTIVE') {
+      if (staff.role === 'KITCHEN') {
+        list = list.filter(
+          (o) =>
+            o.status === 'NEW' ||
+            o.status === 'PREPARING' ||
+            o.status === 'READY' ||
+            (o.status === 'CANCELLED' &&
+              now.getTime() - new Date(o.updatedAt).getTime() <= 3 * 60 * 1000),
+        )
+      } else if (staff.role === 'CASHIER') {
+        list = list.filter(
+          (o) => o.status === 'NEW' || o.status === 'PREPARING' || o.status === 'READY',
+        )
+      } else if (mode === 'ACTIVE') {
         list = list.filter((o) => o.status !== 'DELIVERED' && o.status !== 'CANCELLED')
       }
 
@@ -688,7 +739,7 @@ export async function mockRpc<T>(name: string, params: Record<string, unknown> =
         id: orderId,
         orderNumber,
         source: 'CASHIER',
-        status: 'PREPARING',
+        status: 'NEW',
         paymentStatus: 'PAID',
         totalAmount,
         paidAmount: totalAmount,
@@ -731,12 +782,32 @@ export async function mockRpc<T>(name: string, params: Record<string, unknown> =
     }
 
     case 'staff_set_order_status': {
-      resolveStaff(String(params.p_token || ''))
+      const staff = resolveStaff(String(params.p_token || ''))
       const orderId = String(params.p_order_id || '')
       const nextStatus = String(params.p_status || '') as OrderStatus
 
       const order = store.orders.find((o) => o.id === orderId)
       if (!order) throw new AppError('Sipariş bulunamadı.')
+
+      if (order.status === 'DELIVERED' || order.status === 'CANCELLED') {
+        throw new AppError('Bu sipariş kapanmış; durumu değiştirilemez.')
+      }
+
+      if (staff.role === 'KITCHEN') {
+        const allowed =
+          (order.status === 'NEW' && nextStatus === 'PREPARING') ||
+          (order.status === 'PREPARING' && nextStatus === 'READY') ||
+          (order.status === 'READY' && nextStatus === 'PREPARING')
+        if (!allowed) throw new AppError('Mutfak bu durum geçişini yapamaz.')
+      } else if (staff.role === 'CASHIER') {
+        if (!(order.status === 'READY' && nextStatus === 'DELIVERED')) {
+          throw new AppError('Kasa yalnız hazır siparişi teslim edebilir.')
+        }
+      }
+
+      if (nextStatus === 'DELIVERED' && order.paymentStatus !== 'PAID') {
+        throw new AppError('Ödemesi alınmamış sipariş teslim edilemez.')
+      }
 
       order.status = nextStatus
       order.updatedAt = now.toISOString()
@@ -963,6 +1034,13 @@ export async function mockRpc<T>(name: string, params: Record<string, unknown> =
         }
       })
       order.totalAmount = Math.round(total * 100) / 100
+      if (order.paidAmount > order.totalAmount + 0.005) {
+        order.paymentStatus = 'REFUND_PENDING'
+      } else if (order.paidAmount > 0.005 && Math.abs(order.paidAmount - order.totalAmount) <= 0.005) {
+        order.paymentStatus = 'PAID'
+      } else if (order.paidAmount < order.totalAmount - 0.005) {
+        order.paymentStatus = 'WAITING'
+      }
       order.updatedAt = now.toISOString()
       persistStore()
       return { totalAmount: order.totalAmount } as T
@@ -1054,16 +1132,44 @@ export async function mockRpc<T>(name: string, params: Record<string, unknown> =
         (o) => o.paymentStatus === 'WAITING' && o.status !== 'CANCELLED',
       ).length
 
-      let totalRevenue = 0
+      let totalCollections = 0
       let cashRevenue = 0
       let cardRevenue = 0
+      let totalRefunds = 0
+      let deliveredCash = 0
+      let deliveredCard = 0
+      let deliveredRevenue = 0
+      let undeliveredPaid = 0
 
       for (const order of store.orders) {
+        if (order.status === 'DELIVERED') {
+          deliveredRevenue += order.totalAmount
+        } else if (order.status !== 'CANCELLED' && order.paidAmount > 0.005) {
+          undeliveredPaid += order.paidAmount
+        }
+
         for (const p of order.payments) {
           if (p.paymentType === 'PAYMENT') {
-            totalRevenue += p.amount
-            if (p.paymentMethod === 'CASH') cashRevenue += p.amount
-            if (p.paymentMethod === 'CARD') cardRevenue += p.amount
+            totalCollections += p.amount
+            if (p.paymentMethod === 'CASH') {
+              cashRevenue += p.amount
+              if (order.status === 'DELIVERED') deliveredCash += p.amount
+            }
+            if (p.paymentMethod === 'CARD') {
+              cardRevenue += p.amount
+              if (order.status === 'DELIVERED') deliveredCard += p.amount
+            }
+          } else if (p.paymentType === 'REFUND') {
+            totalCollections -= p.amount
+            totalRefunds += p.amount
+            if (p.paymentMethod === 'CASH') {
+              cashRevenue -= p.amount
+              if (order.status === 'DELIVERED') deliveredCash -= p.amount
+            }
+            if (p.paymentMethod === 'CARD') {
+              cardRevenue -= p.amount
+              if (order.status === 'DELIVERED') deliveredCard -= p.amount
+            }
           }
         }
       }
@@ -1076,11 +1182,14 @@ export async function mockRpc<T>(name: string, params: Record<string, unknown> =
         preparingOrders,
         readyOrders,
         waitingPaymentOrders,
-        collections: totalRevenue,
-        revenue: totalRevenue,
-        cashCollections: cashRevenue,
-        cardCollections: cardRevenue,
-        refunds: 0,
+        collections: Math.round(totalCollections * 100) / 100,
+        revenue: Math.round(deliveredRevenue * 100) / 100,
+        cashCollections: Math.round(cashRevenue * 100) / 100,
+        cardCollections: Math.round(cardRevenue * 100) / 100,
+        deliveredCashCollections: Math.round(deliveredCash * 100) / 100,
+        deliveredCardCollections: Math.round(deliveredCard * 100) / 100,
+        undeliveredPaidTotal: Math.round(undeliveredPaid * 100) / 100,
+        refunds: Math.round(totalRefunds * 100) / 100,
         averagePrepMinutes: 8,
         cashDifference: latestClosing ? latestClosing.differenceAmount : null,
         openProblems: store.orders.reduce((sum, o) => sum + o.problems.filter((pr) => !pr.clearedAt).length, 0),
@@ -1097,11 +1206,18 @@ export async function mockRpc<T>(name: string, params: Record<string, unknown> =
 
       let totalCash = 0
       let totalCard = 0
+      let totalRefunds = 0
+      let deliveredRevenue = 0
       for (const order of store.orders) {
+        if (order.status === 'DELIVERED') deliveredRevenue += order.totalAmount
         for (const p of order.payments) {
           if (p.paymentType === 'PAYMENT') {
             if (p.paymentMethod === 'CASH') totalCash += p.amount
             if (p.paymentMethod === 'CARD') totalCard += p.amount
+          } else if (p.paymentType === 'REFUND') {
+            totalRefunds += p.amount
+            if (p.paymentMethod === 'CASH') totalCash -= p.amount
+            if (p.paymentMethod === 'CARD') totalCard -= p.amount
           }
         }
       }
@@ -1124,17 +1240,17 @@ export async function mockRpc<T>(name: string, params: Record<string, unknown> =
           { hour: 12, orders: 6, revenue: 210 },
         ],
         dailyRevenue: [
-          { date: filters.from, orders: store.orders.length, revenue: totalCash + totalCard },
+          { date: filters.from, orders: store.orders.length, revenue: Math.round((totalCash + totalCard) * 100) / 100 },
         ],
         monthlyRevenue: [
-          { month: filters.from.slice(0, 7), orders: store.orders.length, revenue: totalCash + totalCard },
+          { month: filters.from.slice(0, 7), orders: store.orders.length, revenue: Math.round((totalCash + totalCard) * 100) / 100 },
         ],
         paymentSummary: {
-          collections: totalCash + totalCard,
-          revenue: totalCash + totalCard,
-          refunds: 0,
-          cash: totalCash,
-          card: totalCard,
+          collections: Math.round((totalCash + totalCard) * 100) / 100,
+          revenue: Math.round(deliveredRevenue * 100) / 100,
+          refunds: Math.round(totalRefunds * 100) / 100,
+          cash: Math.round(totalCash * 100) / 100,
+          card: Math.round(totalCard * 100) / 100,
         },
         orders: store.orders.map((o) => ({
           orderNumber: o.orderNumber,
@@ -1165,13 +1281,19 @@ export async function mockRpc<T>(name: string, params: Record<string, unknown> =
       let expectedCash = 0
       let expectedCard = 0
       for (const order of store.orders) {
+        if (order.status !== 'DELIVERED') continue
         for (const p of order.payments) {
           if (p.paymentType === 'PAYMENT') {
             if (p.paymentMethod === 'CASH') expectedCash += p.amount
             if (p.paymentMethod === 'CARD') expectedCard += p.amount
+          } else if (p.paymentType === 'REFUND') {
+            if (p.paymentMethod === 'CASH') expectedCash -= p.amount
+            if (p.paymentMethod === 'CARD') expectedCard -= p.amount
           }
         }
       }
+      expectedCash = Math.round(expectedCash * 100) / 100
+      expectedCard = Math.round(expectedCard * 100) / 100
 
       const closing: CashClosing = {
         id: `close-${Date.now()}`,

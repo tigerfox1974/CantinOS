@@ -124,7 +124,7 @@ export function OrderSuccessModal({ open, result, snapshot, onClose }: OrderSucc
 
       <div className="d-flex flex-wrap align-items-center gap-2 mb-1">
         <OrderStatusBadge status={status} />
-        <PaymentStatusBadge status={paymentStatus} />
+        <PaymentStatusBadge status={paymentStatus} orderStatus={status} />
         <span className="small text-body-secondary">
           Son güncelleme: {formatDateTime(order?.updatedAt ?? result.createdAt)}
         </span>

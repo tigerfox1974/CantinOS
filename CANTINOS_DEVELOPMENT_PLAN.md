@@ -12,7 +12,7 @@
 
 | Aşama | Hedef | Toplam Görev | Tamamlanan | Durum |
 |---|---|---|---|---|
-| **Aşama 1** | Kritik Düzeltmeler & Güvenlik (Canlı Öncesi) | 9 | 0 | ⏳ Bekliyor |
+| **Aşama 1** | Kritik Düzeltmeler & Güvenlik (Canlı Öncesi) | 9 | 9 | ✅ Tamamlandı |
 | **Aşama 2** | Operasyonel İyileştirmeler (Tablet POS, Hız & Kararlılık) | 9 | 0 | ⏳ Bekliyor |
 | **Aşama 3** | Yeni Özellikler & Katma Değer | 7 | 0 | ⏳ Bekliyor |
 
@@ -23,24 +23,24 @@
 Amaç: Canlı kullanımda veri tutarsızlığına, yanlış mutfak alarmına, güvenlik açığına veya modüller arası kopukluğa yol açacak acil sorunları çözmek.
 
 ### 1.1 Veri Akışı ve Modül Tutarlılığı
-- [ ] **1.1.1 Kasa (`CASHIER`) sipariş görünürlüğü:** `0007_staff_order_rpcs.sql` içindeki `staff_orders` RPC'sini karar belgesine uygun olarak `NEW`, `PREPARING` ve `READY` aktif siparişlerini döndürecek şekilde güncelle (`ReadyOrdersPanel.tsx` sekmesiyle uyumlu).
-- [ ] **1.1.2 Demo motoru (`mock-rpc.ts`) durum & finans eşitlemesi:**
+- [x] **1.1.1 Kasa (`CASHIER`) sipariş görünürlüğü:** `0007_staff_order_rpcs.sql` / `0013_stage1_fixes.sql` içindeki `staff_orders` RPC'sini karar belgesine uygun olarak `NEW`, `PREPARING` ve `READY` aktif siparişlerini döndürecek şekilde güncelle (`ReadyOrdersPanel.tsx` sekmesiyle uyumlu).
+- [x] **1.1.2 Demo motoru (`mock-rpc.ts`) durum & finans eşitlemesi:**
   - `staff_create_cashier_order` başlangıç durumunu SQL ile aynı (`NEW`) yap.
   - `staff_daily_summary` ve `staff_analytics_report` içinde iadeleri (`refunds`) gerçek veriden hesapla ve rol geçiş kontrollerini SQL ile hizala.
-- [ ] **1.1.3 Kategori ikonunun DB'de döndürülmesi:** `0008_staff_admin_rpcs.sql` içindeki `staff_categories_admin` çıktısına `'icon', c.icon` alanını ekle.
-- [ ] **1.1.4 Günlük Özet vs. Gün Sonu Kapanış finansal uyumu:** `0009_reports.sql` içinde `staff_daily_summary` ve `staff_close_cash_day` arasındaki peşin alınmış ama henüz `DELIVERED` olmamış sipariş farkını netleştir (raporda veya kapanış formunda açıkça ayrıştır).
+- [x] **1.1.3 Kategori ikonunun DB'de döndürülmesi:** `0013_stage1_fixes.sql` içindeki `staff_categories_admin` çıktısına `'icon', c.icon` alanını ekle.
+- [x] **1.1.4 Günlük Özet vs. Gün Sonu Kapanış finansal uyumu:** `0013_stage1_fixes.sql` ve `OverviewTab.tsx` içinde `staff_daily_summary` ve `staff_close_cash_day` arasındaki peşin alınmış ama henüz `DELIVERED` olmamış sipariş farkını açıkça ayrıştır (`deliveredCashCollections`, `deliveredCardCollections`, `undeliveredPaidTotal`).
 
 ### 1.2 Mutfak Kritik Uyarıları ve Zamanlama
-- [ ] **1.2.1 İleri teslim saatli siparişlerde gecikme hesabı:** `src/features/kitchen/kitchen-utils.ts` içinde `orderElapsedMinutes` ve aciliyet (`attention`/`late`) hesabını `Hemen` siparişlerde `createdAt`, teneffüs/özel saat siparişlerinde `targetDeliveryAt` yakınlığına göre düzelt (sabah verilen öğle arası siparişi erken saatte kırmızı yanmasın).
-- [ ] **1.2.2 Mutfakta iptal/değişiklik bildirimi:** Yönetici `PREPARING` aşamasındaki bir siparişi iptal ettiğinde veya düzenlediğinde mutfak ekranında sesli/görsel *"İptal edildi / Güncellendi"* uyarı banner'ı göster (malzeme israfını önlemek için).
-- [ ] **1.2.3 Mutfak ses kilidi (Autoplay) uyarısı:** `useKitchenSound.ts` ve `KitchenPage.tsx` içinde `AudioContext` `suspended` durumundayken ekrana belirgin *"Sesli uyarıyı başlatmak için ekrana dokunun"* uyarısı ekle.
+- [x] **1.2.1 İleri teslim saatli siparişlerde gecikme hesabı:** `src/features/kitchen/kitchen-utils.ts` içinde `orderUrgencyForOrder` ve `orderRemainingToTargetMinutes` ile `Hemen` siparişlerde `createdAt`, ileri teneffüs/özel saat siparişlerinde `targetDeliveryAt` yakınlığına göre aciliyet hesapla.
+- [x] **1.2.2 Mutfakta iptal/değişiklik bildirimi:** Yönetici `PREPARING` aşamasındaki bir siparişi iptal ettiğinde veya düzenlediğinde mutfak ekranında sesli/görsel *"İptal edildi / Güncellendi"* uyarı banner'ı göster (`0013_stage1_fixes.sql`, `mock-rpc.ts`, `KitchenPage.tsx`).
+- [x] **1.2.3 Mutfak ses kilidi (Autoplay) uyarısı:** `useKitchenSound.ts` ve `KitchenPage.tsx` içinde `AudioContext` `suspended` durumundayken ekrana belirgin *"Sesli uyarıyı etkinleştirmek için ekrana dokunun"* uyarısı ekle.
 
 ### 1.3 Güvenlik Sertleştirme
-- [ ] **1.3.1 Online sipariş spam / rate-limit koruması:** `create_online_order` RPC'sine aynı telefon numarası için kısa süre/eşzamanlı aktif sipariş sınırı ekle (stok kilitleme DoS riskine karşı).
-- [ ] **1.3.2 Oturum, CORS ve CSP sertleştirme:**
-  - `staff_login` içine ardışık hatalı deneme koruması (geçici bekleme/kilit) ekle.
-  - `supabase/functions/upload-product-image/index.ts` içindeki `Access-Control-Allow-Origin` değerini izinli alan adına kısıtla (env üzerinden).
-  - `vercel.json` güvenlik başlıklarına uygun `Content-Security-Policy` ekle.
+- [x] **1.3.1 Online sipariş spam / rate-limit koruması:** `create_online_order` RPC'sine aynı telefon numarası için kısa süre/eşzamanlı aktif sipariş sınırı (`5`) ekle (`0013_stage1_fixes.sql` + `mock-rpc.ts`).
+- [x] **1.3.2 Oturum, CORS ve CSP sertleştirme:**
+  - `staff_login` içine ardışık hatalı deneme koruması (5 hata → 1 dk bekleme) ekle.
+  - `supabase/functions/upload-product-image/index.ts` içindeki `Access-Control-Allow-Origin` değerini `ALLOWED_ORIGIN` ortam değişkenine bağla (lokalde `*` fallback).
+  - `vercel.json` güvenlik başlıklarına uyumlu `Content-Security-Policy` ekle.
 
 **Aşama 1 Doğrulama Kriterleri:**
 - Kasa ekranında canlı modda `Hazırlanıyor` ve `Hazır` siparişler sorunsuz listelenir.
@@ -119,4 +119,5 @@ Amaç: Ürünü okul kantini ve veli/öğrenci ekosistemi için benzersiz kılan
 | Tarih | Aşama / Madde | Yapılan İşlem | Doğrulama |
 |---|---|---|---|
 | 2026-12-04 | Başlangıç | Sistem denetimi tamamlandı ([CANTINOS_SYSTEM_AUDIT.md](file:///c:/Users/user/CantinOS/CANTINOS_SYSTEM_AUDIT.md)) ve 3 aşamalı geliştirme planı oluşturuldu. | Salt okunur inceleme tamamlandı |
+| 2026-12-04 | Aşama 1 (1.1–1.3) | Kasa `NEW`/`PREPARING` görünürlüğü, demo-SQL eşitlemesi, kategori ikonu, özet/kapanış ayrımı, mutfak slot zamanlama & iptal/ses uyarıları, online spam & login kilidi, Edge Function CORS ve Vercel CSP eklendi (`0013_stage1_fixes.sql`). | `schema:build`, `npm run build`, `vitest run` doğrulandı |
 | 2026-11-30 | Altyapı (Ön Çalışma) | Ürün bazlı stok takibi, uyarı limiti (`Son X adet`), otomatik `Tükendi`, `stock_movements` günlüğü ve 3 iade kuralı eklendi (`0012_stock_management.sql`). | `schema:build`, `npm run build`, `vitest run` (29/29 test) |

@@ -1928,8 +1928,10 @@ a {
 }
 
 .receipt-table td.qty {
-  width: 26px;
-  text-align: right;
+  width: 1%;
+  white-space: nowrap;
+  text-align: left;
+  padding-right: 6px;
 }
 
 .receipt-table td.amount {
