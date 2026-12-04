@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { EmptyState, LoadingBlock } from '../../components/Feedback'
 import { AvailabilityBadge } from '../../components/StatusBadge'
 import { staffOrderApi } from '../../lib/api'
@@ -38,10 +38,17 @@ interface NewOrderPanelProps {
   token: string
   menu: PublicMenu | null
   loading?: boolean
+  offline?: boolean
   onCreated: (result: CashierOrderResult) => void
 }
 
-export function NewOrderPanel({ token, menu, loading = false, onCreated }: NewOrderPanelProps) {
+export function NewOrderPanel({
+  token,
+  menu,
+  loading = false,
+  offline = false,
+  onCreated,
+}: NewOrderPanelProps) {
   const [activeCategoryId, setActiveCategoryId] = useState<string>('ALL')
   const [searchQuery, setSearchQuery] = useState('')
   const [cart, setCart] = useState<CartLine[]>([])
@@ -182,44 +189,75 @@ export function NewOrderPanel({ token, menu, loading = false, onCreated }: NewOr
     setError(null)
   }
 
+  const submitOrder = useCallback(
+    async (method: PaymentMethod, receivedAmountStr: string) => {
+      if (busy || offline) return
+      const message = validateOrderForm({
+        lines: cart,
+        paymentMethod: method,
+        receivedText: receivedAmountStr,
+        customerName,
+        generalNote,
+      })
+
+      if (message) {
+        setError(message)
+        return
+      }
+
+      setBusy(true)
+      setError(null)
+      try {
+        const result = await staffOrderApi.createCashierOrder(
+          token,
+          buildCashierOrderInput(cart, method, receivedAmountStr, customerName, generalNote),
+        )
+        setCart([])
+        setPaymentMethod(null)
+        setReceivedText('')
+        setCustomerName('')
+        setGeneralNote('')
+        onCreated(result)
+      } catch (cause) {
+        setError(toUserMessage(cause))
+      } finally {
+        setBusy(false)
+      }
+    },
+    [busy, offline, cart, customerName, generalNote, token, onCreated],
+  )
+
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (busy) return
-
-    const message = validateOrderForm({
-      lines: cart,
-      paymentMethod,
-      receivedText,
-      customerName,
-      generalNote,
-    })
-
-    if (message) {
-      setError(message)
-      return
-    }
-
     if (!paymentMethod) return
-
-    setBusy(true)
-    setError(null)
-    try {
-      const result = await staffOrderApi.createCashierOrder(
-        token,
-        buildCashierOrderInput(cart, paymentMethod, receivedText, customerName, generalNote),
-      )
-      setCart([])
-      setPaymentMethod(null)
-      setReceivedText('')
-      setCustomerName('')
-      setGeneralNote('')
-      onCreated(result)
-    } catch (cause) {
-      setError(toUserMessage(cause))
-    } finally {
-      setBusy(false)
-    }
+    await submitOrder(paymentMethod, receivedText)
   }
+
+  // PC/Laptop klavye kısayolları (F1: Tam Nakit, F2: Kart, Esc: Sepeti Temizle)
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (cart.length === 0 || busy || offline) return
+      if (event.key === 'F1') {
+        event.preventDefault()
+        void submitOrder('CASH', total.toFixed(2))
+      } else if (event.key === 'F2') {
+        event.preventDefault()
+        void submitOrder('CARD', '')
+      } else if (
+        event.key === 'Escape' &&
+        document.activeElement?.tagName !== 'INPUT' &&
+        document.activeElement?.tagName !== 'TEXTAREA'
+      ) {
+        handleClearCart()
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [cart.length, busy, offline, submitOrder, total])
+
+  const quickProducts = useMemo(() => {
+    return allProducts.filter((p) => p.availabilityStatus === 'ACTIVE').slice(0, 6)
+  }, [allProducts])
 
   if (!menu) {
     return loading ? (
@@ -354,6 +392,27 @@ export function NewOrderPanel({ token, menu, loading = false, onCreated }: NewOr
               </button>
             </div>
           </div>
+
+          {/* Hızlı Erişim Ürün Şeridi (Tablet POS tek dokunuş hızlandırma) */}
+          {!isSearching && activeCategoryId === 'ALL' && quickProducts.length > 0 ? (
+            <div className="mb-3">
+              <div className="small text-body-secondary fw-semibold mb-1">⚡ Hızlı Erişim</div>
+              <div className="d-flex flex-wrap gap-1">
+                {quickProducts.map((qp) => (
+                  <button
+                    key={qp.id}
+                    type="button"
+                    className="btn btn-sm btn-outline-primary d-inline-flex align-items-center gap-1"
+                    style={{ minHeight: 36 }}
+                    onClick={() => addProduct(qp)}
+                  >
+                    <span>{qp.name}</span>
+                    <span className="fw-semibold text-tabular">{formatMoney(qp.price)}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : null}
 
           {/* Dokunmatik / Ergonomik POS Ürün Karoları (Tiles) */}
           {displayedProducts.length === 0 ? (
@@ -610,37 +669,52 @@ export function NewOrderPanel({ token, menu, loading = false, onCreated }: NewOr
             </div>
           </div>
 
-          {/* Ödeme Yöntemi */}
+          {/* Tablet POS 1-Dokunuş Hızlı Ödeme & Para Üstü Hesaplayıcı */}
           <div className="mt-3">
-            <span className="form-label d-block fw-semibold mb-2">Ödeme Yöntemi</span>
-            <div className="row g-2" role="group" aria-label="Ödeme yöntemi">
+            <div className="d-flex align-items-center justify-content-between mb-2">
+              <span className="form-label fw-semibold mb-0">Ödeme &amp; Tamamla</span>
+              <span className="small text-body-secondary d-none d-xl-inline">
+                F1 Tam Nakit · F2 Kart
+              </span>
+            </div>
+
+            <div className="row g-2 mb-2">
               <div className="col-6">
                 <button
                   type="button"
-                  className={`btn w-100 py-2 d-flex align-items-center justify-content-center gap-2 ${
-                    paymentMethod === 'CASH' ? 'btn-primary' : 'btn-outline-primary'
-                  }`}
-                  aria-pressed={paymentMethod === 'CASH'}
-                  onClick={() => setPaymentMethod('CASH')}
+                  className="btn btn-success w-100 py-2 fw-bold d-flex flex-column align-items-center justify-content-center"
+                  style={{ minHeight: 54 }}
+                  disabled={busy || offline || cart.length === 0 || total <= 0}
+                  onClick={() => void submitOrder('CASH', total.toFixed(2))}
                 >
-                  <span aria-hidden="true">💵</span>
-                  <span className="fw-semibold">Nakit</span>
+                  <span>💵 Tam Nakit</span>
+                  <span className="small fw-normal text-tabular">{formatMoney(total)}</span>
                 </button>
               </div>
               <div className="col-6">
                 <button
                   type="button"
-                  className={`btn w-100 py-2 d-flex align-items-center justify-content-center gap-2 ${
-                    paymentMethod === 'CARD' ? 'btn-primary' : 'btn-outline-primary'
-                  }`}
-                  aria-pressed={paymentMethod === 'CARD'}
-                  onClick={() => setPaymentMethod('CARD')}
+                  className="btn btn-primary w-100 py-2 fw-bold d-flex flex-column align-items-center justify-content-center"
+                  style={{ minHeight: 54 }}
+                  disabled={busy || offline || cart.length === 0 || total <= 0}
+                  onClick={() => void submitOrder('CARD', '')}
                 >
-                  <span aria-hidden="true">💳</span>
-                  <span className="fw-semibold">Banka/Kart</span>
+                  <span>💳 Kartla Bitir</span>
+                  <span className="small fw-normal text-tabular">{formatMoney(total)}</span>
                 </button>
               </div>
             </div>
+
+            <button
+              type="button"
+              className={`btn btn-sm w-100 ${
+                paymentMethod === 'CASH' ? 'btn-outline-success active fw-semibold' : 'btn-outline-secondary'
+              }`}
+              disabled={cart.length === 0}
+              onClick={() => setPaymentMethod((curr) => (curr === 'CASH' ? null : 'CASH'))}
+            >
+              🧮 Nakit Para Üstü Hesapla
+            </button>
           </div>
 
           {/* Hızlı Nakit / Banknot ve Para Üstü Motoru */}
@@ -757,25 +831,29 @@ export function NewOrderPanel({ token, menu, loading = false, onCreated }: NewOr
             </div>
           ) : null}
 
-          {validationMessage ? (
-            <div className={`small mt-3 ${cart.length === 0 ? 'muted' : 'text-danger'}`}>
-              {validationMessage}
-            </div>
-          ) : null}
+          {/* Nakit Para Üstü Hesaplama Modunda Tamamla Butonu */}
+          {paymentMethod === 'CASH' ? (
+            <>
+              {validationMessage ? (
+                <div className={`small mt-3 ${cart.length === 0 ? 'muted' : 'text-danger'}`}>
+                  {validationMessage}
+                </div>
+              ) : null}
 
-          {/* Siparişi Tamamla Butonu */}
-          <button
-            type="submit"
-            className="btn btn-success btn-lg w-100 cashier-submit-btn d-flex align-items-center justify-content-center gap-2 fw-bold"
-            disabled={busy || validationMessage !== null}
-          >
-            {busy ? (
-              <span className="spinner-border spinner-border-sm" aria-hidden="true" />
-            ) : (
-              <span aria-hidden="true">⚡</span>
-            )}
-            <span>Siparişi Tamamla ve Fiş Ver · {formatMoney(total)}</span>
-          </button>
+              <button
+                type="submit"
+                className="btn btn-success btn-lg w-100 cashier-submit-btn d-flex align-items-center justify-content-center gap-2 fw-bold mt-2"
+                disabled={busy || offline || validationMessage !== null}
+              >
+                {busy ? (
+                  <span className="spinner-border spinner-border-sm" aria-hidden="true" />
+                ) : (
+                  <span aria-hidden="true">⚡</span>
+                )}
+                <span>Nakit Ödemeyi Tamamla · {formatMoney(total)}</span>
+              </button>
+            </>
+          ) : null}
         </form>
       </div>
     </div>

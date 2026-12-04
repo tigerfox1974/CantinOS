@@ -29,10 +29,11 @@ function isValidCustomTime(value: string): boolean {
 interface CheckoutFormProps {
   lines: CartLine[]
   orderingEnabled: boolean
+  offline?: boolean
   onSuccess: (result: OnlineOrderResult, snapshot: OrderSnapshot) => void
 }
 
-export function CheckoutForm({ lines, orderingEnabled, onSuccess }: CheckoutFormProps) {
+export function CheckoutForm({ lines, orderingEnabled, offline = false, onSuccess }: CheckoutFormProps) {
   const [customerName, setCustomerName] = useState('')
   const [customerPhone, setCustomerPhone] = useState('')
   const [generalNote, setGeneralNote] = useState('')
@@ -65,7 +66,8 @@ export function CheckoutForm({ lines, orderingEnabled, onSuccess }: CheckoutForm
     (line) => line.trackStock && typeof line.stockQuantity === 'number' && line.quantity > line.stockQuantity,
   )
   const hasItems = lines.length > 0
-  const canSubmit = orderingEnabled && hasItems && unavailableLines.length === 0 && overStockLines.length === 0
+  const canSubmit =
+    orderingEnabled && !offline && hasItems && unavailableLines.length === 0 && overStockLines.length === 0
 
   const nameError = submitted && !nameValid ? 'Ad Soyad en az 2 karakter olmalıdır.' : null
   const phoneError = submitted && !phoneValid ? 'Telefon en az 7 karakter olmalıdır.' : null
@@ -91,7 +93,7 @@ export function CheckoutForm({ lines, orderingEnabled, onSuccess }: CheckoutForm
     setSubmitted(true)
     setError(null)
 
-    if (!orderingEnabled || submitting || !canSubmit) return
+    if (!orderingEnabled || offline || submitting || !canSubmit) return
     if (!nameValid || !phoneValid || !deliveryValid) return
 
     const delivery: OnlineOrderInput['delivery'] =
@@ -147,7 +149,7 @@ export function CheckoutForm({ lines, orderingEnabled, onSuccess }: CheckoutForm
 
       {error ? <ErrorAlert message={error} /> : null}
 
-      <fieldset disabled={!orderingEnabled || submitting} className="border-0 p-0 m-0">
+      <fieldset disabled={!orderingEnabled || offline || submitting} className="border-0 p-0 m-0">
         <div className="mb-3">
           <label htmlFor="customer-name" className="form-label">
             Ad Soyad
@@ -329,7 +331,7 @@ export function CheckoutForm({ lines, orderingEnabled, onSuccess }: CheckoutForm
 
         <button type="submit" className="btn btn-primary w-100" disabled={!canSubmit || submitting}>
           {submitting ? <span className="spinner-border spinner-border-sm me-2" aria-hidden="true" /> : null}
-          Siparişi Gönder · {formatMoney(cartTotal(lines))}
+          {offline ? 'Çevrimdışı — Bağlantı Bekleniyor' : `Siparişi Gönder · ${formatMoney(cartTotal(lines))}`}
         </button>
       </fieldset>
     </form>

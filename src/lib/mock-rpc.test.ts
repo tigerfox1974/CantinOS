@@ -196,7 +196,7 @@ describe('yerel mock rpc motoru', () => {
     const cashier = await staffAuthApi.login('kasa@cantinos.demo', 'Kasa123!')
 
     const menu = await publicApi.getMenu()
-    const su = menu.categories.flatMap((c) => c.products).find((p) => p.name === 'Su')!
+    const tost = menu.categories.flatMap((c) => c.products).find((p) => p.name === 'Karışık Tost')!
 
     // 1. Aynı telefonla en fazla 5 aktif/ardışık online sipariş açılabilir
     const createdIds: string[] = []
@@ -205,7 +205,7 @@ describe('yerel mock rpc motoru', () => {
         customerName: `Spam Test ${i}`,
         customerPhone: '0555 888 7766',
         delivery: { type: 'NOW' },
-        items: [{ productId: su.id, quantity: 1 }],
+        items: [{ productId: tost.id, quantity: 1 }],
       })
       createdIds.push(res.orderId)
     }
@@ -215,7 +215,7 @@ describe('yerel mock rpc motoru', () => {
         customerName: 'Spam Test 6',
         customerPhone: '05558887766',
         delivery: { type: 'NOW' },
-        items: [{ productId: su.id, quantity: 1 }],
+        items: [{ productId: tost.id, quantity: 1 }],
       }),
     ).rejects.toThrow(/çok fazla aktif veya ardışık sipariş/i)
 
@@ -237,6 +237,76 @@ describe('yerel mock rpc motoru', () => {
     }
     await expect(staffAuthApi.login('kasa@cantinos.demo', 'Kasa123!')).rejects.toThrow(
       /Çok fazla hatalı giriş denemesi/i,
+    )
+  })
+
+  it('Aşama 2: hazırlıksız ürün direkt READY, 30 sn müşteri iptali, no-show ve DELIVERED_TODAY listesi', async () => {
+    const manager = await staffAuthApi.login('yonetici@cantinos.demo', 'Yonetici123!')
+    const kitchen = await staffAuthApi.login('mutfak@cantinos.demo', 'Mutfak123!')
+    const cashier = await staffAuthApi.login('kasa@cantinos.demo', 'Kasa123!')
+
+    const menu = await publicApi.getMenu()
+    const allProducts = menu.categories.flatMap((c) => c.products)
+    const su = allProducts.find((p) => p.name === 'Su')!
+    const tost = allProducts.find((p) => p.name === 'Karışık Tost')!
+    expect(su.requiresPrep).toBe(false)
+    expect(tost.requiresPrep).toBe(true)
+
+    // 1. Yalnız hazırlıksız ürün içeren online ve kasa siparişleri direkt READY açılır
+    const onlineDrink = await publicApi.createOnlineOrder({
+      customerName: 'Hızlı Su',
+      customerPhone: '0555 333 2211',
+      delivery: { type: 'NOW' },
+      items: [{ productId: su.id, quantity: 1 }],
+    })
+    const trackedDrink = await publicApi.trackOrder(onlineDrink.orderNumber, onlineDrink.trackingToken)
+    expect(trackedDrink?.order?.status).toBe('READY')
+
+    const cashierDrink = await staffOrderApi.createCashierOrder(cashier.token, {
+      paymentMethod: 'CASH',
+      receivedAmount: su.price,
+      items: [{ productId: su.id, quantity: 1 }],
+    })
+    const cashierActive = await staffOrderApi.list(cashier.token, 'ACTIVE')
+    expect(cashierActive.find((o) => o.id === cashierDrink.orderId)?.status).toBe('READY')
+
+    // 2. Kasiyer bu siparişi teslim edip DELIVERED_TODAY içinde salt-okunur görebilir
+    await staffOrderApi.setStatus(cashier.token, cashierDrink.orderId, 'DELIVERED')
+    const deliveredToday = await staffOrderApi.list(cashier.token, 'DELIVERED_TODAY')
+    expect(deliveredToday.some((o) => o.id === cashierDrink.orderId && o.status === 'DELIVERED')).toBe(true)
+
+    // 3. Kasiyer hazır kalmış onlineDrink siparişini No-Show (Teslim Alınmadı) olarak kapatabilir
+    await staffOrderApi.markNoShow(cashier.token, onlineDrink.orderId)
+    const trackedNoShow = await publicApi.trackOrder(onlineDrink.orderNumber, onlineDrink.trackingToken)
+    expect(trackedNoShow?.order?.status).toBe('CANCELLED')
+
+    // 4. Hazırlık gerektiren NEW online sipariş 30 sn içinde müşteri tarafından iptal edilebilir
+    const stockBefore = (await staffAdminApi.adminProducts(manager.token)).find((p) => p.id === su.id)!.stockQuantity
+    const mixOrder = await publicApi.createOnlineOrder({
+      customerName: 'İptal Test',
+      customerPhone: '0555 444 5566',
+      delivery: { type: 'NOW' },
+      items: [
+        { productId: su.id, quantity: 2 },
+        { productId: tost.id, quantity: 1 },
+      ],
+    })
+    await publicApi.cancelOrder(mixOrder.orderNumber, mixOrder.trackingToken)
+    const cancelledTrack = await publicApi.trackOrder(mixOrder.orderNumber, mixOrder.trackingToken)
+    expect(cancelledTrack?.order?.status).toBe('CANCELLED')
+    const stockAfterCancel = (await staffAdminApi.adminProducts(manager.token)).find((p) => p.id === su.id)!.stockQuantity
+    expect(stockAfterCancel).toBe(stockBefore)
+
+    // 5. Mutfak PREPARING aşamasına aldıktan sonra müşteri 30 sn iptali reddedilir
+    const prepOrder = await publicApi.createOnlineOrder({
+      customerName: 'Mutfak Başladı',
+      customerPhone: '0555 777 8899',
+      delivery: { type: 'NOW' },
+      items: [{ productId: tost.id, quantity: 1 }],
+    })
+    await staffOrderApi.setStatus(kitchen.token, prepOrder.orderId, 'PREPARING')
+    await expect(publicApi.cancelOrder(prepOrder.orderNumber, prepOrder.trackingToken)).rejects.toThrow(
+      /hazırlanmaya başlandığı|iptal edilemez/i,
     )
   })
 })

@@ -61,6 +61,11 @@ export const publicApi = {
       p_order_number: Number(orderNumber),
       p_tracking_token: trackingToken,
     }),
+  cancelOrder: (orderNumber: number | string, trackingToken: string) =>
+    rpc<boolean>('public_cancel_order', {
+      p_order_number: Number(orderNumber),
+      p_tracking_token: trackingToken,
+    }),
   displayOrders: () => rpc<DisplayOrder[]>('public_display_orders'),
 }
 
@@ -72,7 +77,11 @@ export const staffAuthApi = {
 }
 
 export const staffOrderApi = {
-  list: (token: string, mode: 'ACTIVE' | 'ALL' = 'ACTIVE', search?: string) =>
+  list: (
+    token: string,
+    mode: 'ACTIVE' | 'ALL' | 'DELIVERED_TODAY' = 'ACTIVE',
+    search?: string,
+  ) =>
     rpc<StaffOrder[]>('staff_orders', {
       ...tokenParams(token),
       p_mode: mode,
@@ -139,6 +148,12 @@ export const staffOrderApi = {
       ...tokenParams(token),
       p_order_id: orderId,
       p_reason: reason,
+      p_restock_product_ids: restockProductIds ?? null,
+    }),
+  markNoShow: (token: string, orderId: string, restockProductIds?: string[]) =>
+    rpc<boolean>('staff_mark_no_show', {
+      ...tokenParams(token),
+      p_order_id: orderId,
       p_restock_product_ids: restockProductIds ?? null,
     }),
   adjust: (

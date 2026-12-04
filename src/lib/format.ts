@@ -32,7 +32,7 @@ const timeFormatter = new Intl.DateTimeFormat('tr-TR', {
   timeZone: TIME_ZONE,
   hour: '2-digit',
   minute: '2-digit',
-  hour12: false,
+  hourCycle: 'h23',
 })
 
 const dateFormatter = new Intl.DateTimeFormat('tr-TR', {

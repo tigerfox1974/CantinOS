@@ -6,6 +6,7 @@ import { publicApi } from '../../lib/api'
 import { formatDateTime, formatMoney } from '../../lib/format'
 import { LIVE_INTERVAL_MS, usePolling } from '../../lib/polling'
 import type { OrderStatus, TrackResult, TrackingOrder } from '../../types/domain'
+import { CustomerCancelButton } from './CustomerCancelButton'
 import { OrderTimeline } from './OrderTimeline'
 
 const STATUS_MESSAGES: Record<OrderStatus, string> = {
@@ -31,7 +32,15 @@ function TrackNotice({ title, description }: { title: string; description?: stri
   )
 }
 
-function TrackOrderCard({ order }: { order: TrackingOrder }) {
+function TrackOrderCard({
+  order,
+  trackingToken,
+  onCancelled,
+}: {
+  order: TrackingOrder
+  trackingToken: string
+  onCancelled: () => void
+}) {
   const cancelled = order.status === 'CANCELLED'
 
   return (
@@ -56,6 +65,13 @@ function TrackOrderCard({ order }: { order: TrackingOrder }) {
       ) : (
         <>
           <p className="text-body-secondary mt-3 mb-0">{STATUS_MESSAGES[order.status]}</p>
+          <CustomerCancelButton
+            orderNumber={order.orderNumber}
+            trackingToken={trackingToken}
+            status={order.status}
+            createdAt={order.createdAt}
+            onCancelled={onCancelled}
+          />
           <OrderTimeline status={order.status} />
         </>
       )}
@@ -154,7 +170,13 @@ export function TrackPage() {
       />
     )
   } else {
-    content = <TrackOrderCard order={state.data.order} />
+    content = (
+      <TrackOrderCard
+        order={state.data.order}
+        trackingToken={token}
+        onCancelled={() => void state.refresh()}
+      />
+    )
   }
 
   const inlineError = state.error && state.data ? state.error : null

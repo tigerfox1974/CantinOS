@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 import { EmptyState, ErrorAlert, LoadingBlock } from '../../components/Feedback'
 import { publicApi } from '../../lib/api'
 import { formatTime } from '../../lib/format'
-import { usePolling } from '../../lib/polling'
+import { useOnlineStatus, usePolling } from '../../lib/polling'
 import type { MenuProduct, OnlineOrderResult, PublicMenu } from '../../types/domain'
 import { CartPanel } from './CartPanel'
 import { CheckoutForm } from './CheckoutForm'
@@ -21,6 +21,59 @@ import {
   type OrderSnapshot,
 } from './cart'
 
+const RECENT_ORDERS_KEY = 'cantinos.customer.recent_orders'
+const RECENT_ORDER_TTL_MS = 24 * 60 * 60 * 1000
+const MAX_RECENT_ORDERS = 5
+
+interface RecentCustomerOrder {
+  orderNumber: number
+  trackingPath: string
+  createdAt: string
+  total: number
+}
+
+function loadRecentOrders(): RecentCustomerOrder[] {
+  if (typeof window === 'undefined') return []
+  try {
+    const raw = window.localStorage.getItem(RECENT_ORDERS_KEY)
+    if (!raw) return []
+    const parsed = JSON.parse(raw) as RecentCustomerOrder[]
+    if (!Array.isArray(parsed)) return []
+    const cutoff = Date.now() - RECENT_ORDER_TTL_MS
+    return parsed
+      .filter(
+        (entry) =>
+          entry &&
+          typeof entry.orderNumber === 'number' &&
+          typeof entry.trackingPath === 'string' &&
+          typeof entry.createdAt === 'string' &&
+          new Date(entry.createdAt).getTime() >= cutoff,
+      )
+      .slice(0, MAX_RECENT_ORDERS)
+  } catch {
+    return []
+  }
+}
+
+function saveRecentOrder(entry: RecentCustomerOrder): RecentCustomerOrder[] {
+  const current = loadRecentOrders().filter((item) => item.orderNumber !== entry.orderNumber)
+  const next = [entry, ...current].slice(0, MAX_RECENT_ORDERS)
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(RECENT_ORDERS_KEY, JSON.stringify(next))
+    } catch {
+      // Depolama doluysa sessizce yoksay
+    }
+  }
+  return next
+}
+
+function sameModifiers(a?: string[], b?: string[]): boolean {
+  const left = a ?? []
+  const right = b ?? []
+  return left.length === right.length && left.every((val, idx) => val === right[idx])
+}
+
 function findProduct(menu: PublicMenu, productId: string): MenuProduct | null {
   for (const category of menu.categories) {
     const product = category.products.find((entry) => entry.id === productId)
@@ -35,6 +88,7 @@ function clampLineQuantity(value: number): number {
 }
 
 export function CustomerPage() {
+  const online = useOnlineStatus()
   const menuState = usePolling(() => publicApi.getMenu())
   const menu = menuState.data
 
@@ -46,6 +100,7 @@ export function CustomerPage() {
   const [successSnapshot, setSuccessSnapshot] = useState<OrderSnapshot | null>(null)
   const [successOpen, setSuccessOpen] = useState(false)
   const [formVersion, setFormVersion] = useState(0)
+  const [recentOrders, setRecentOrders] = useState<RecentCustomerOrder[]>(() => loadRecentOrders())
 
   // Menü canlı güncellenirken sepet satırlarını güncel ad/fiyat/durum ile eşitle.
   // Sepet, adetler ve notlar korunur; yalnız ürün bilgileri tazelenir.
@@ -68,7 +123,8 @@ export function CustomerPage() {
           line.imageUrl === product.imageUrl &&
           line.trackStock === product.trackStock &&
           line.stockQuantity === product.stockQuantity &&
-          line.lowStockThreshold === product.lowStockThreshold
+          line.lowStockThreshold === product.lowStockThreshold &&
+          sameModifiers(line.quickModifiers, product.quickModifiers)
         ) {
           return line
         }
@@ -83,6 +139,7 @@ export function CustomerPage() {
           trackStock: product.trackStock,
           stockQuantity: product.stockQuantity,
           lowStockThreshold: product.lowStockThreshold,
+          quickModifiers: product.quickModifiers,
         }
       })
       return changed ? next : current
@@ -111,6 +168,7 @@ export function CustomerPage() {
                 trackStock: product.trackStock,
                 stockQuantity: product.stockQuantity,
                 lowStockThreshold: product.lowStockThreshold,
+                quickModifiers: product.quickModifiers,
               }
             : line,
         )
@@ -129,6 +187,7 @@ export function CustomerPage() {
           trackStock: product.trackStock,
           stockQuantity: product.stockQuantity,
           lowStockThreshold: product.lowStockThreshold,
+          quickModifiers: product.quickModifiers,
         },
       ]
     })
@@ -162,6 +221,14 @@ export function CustomerPage() {
     setSuccessOpen(true)
     setCart([])
     setFormVersion((version) => version + 1)
+    setRecentOrders(
+      saveRecentOrder({
+        orderNumber: result.orderNumber,
+        trackingPath: result.trackingPath,
+        createdAt: result.createdAt,
+        total: Math.round(snapshot.items.reduce((sum, item) => sum + item.lineTotal, 0) * 100) / 100,
+      }),
+    )
     void menuState.refresh()
   }
 
@@ -403,6 +470,30 @@ export function CustomerPage() {
         </div>
       </header>
 
+      {!online ? (
+        <div className="alert alert-warning d-flex align-items-center gap-2 mb-3 py-2 small" role="alert">
+          <strong>İnternet bağlantısı yok.</strong>
+          <span>Bağlantı geldiğinde menü otomatik yenilenecek; şu an sipariş gönderilemez.</span>
+        </div>
+      ) : null}
+
+      {recentOrders.length > 0 ? (
+        <div className="surface-card p-2 px-3 mb-3 d-flex flex-wrap align-items-center justify-content-between gap-2">
+          <div className="small fw-semibold text-body-secondary">📦 Aktif / Son Siparişlerim:</div>
+          <div className="d-flex flex-wrap gap-2">
+            {recentOrders.map((entry) => (
+              <Link
+                key={entry.orderNumber}
+                to={entry.trackingPath}
+                className="btn btn-sm btn-outline-primary rounded-pill py-0 px-2 text-tabular"
+              >
+                #{entry.orderNumber} · {formatMoney(entry.total)} ➔
+              </Link>
+            ))}
+          </div>
+        </div>
+      ) : null}
+
       {menuState.error ? (
         <ErrorAlert
           message={menuState.error}
@@ -501,6 +592,7 @@ export function CustomerPage() {
                   key={formVersion}
                   lines={cart}
                   orderingEnabled={menu?.onlineOrderingEnabled ?? false}
+                  offline={!online}
                   onSuccess={handleSuccess}
                 />
               </CartPanel>

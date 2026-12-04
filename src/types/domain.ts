@@ -54,6 +54,7 @@ export interface MenuProduct {
   availabilityStatus: AvailabilityStatus
   availabilityNote: string | null
   quickModifiers?: string[]
+  requiresPrep?: boolean
   trackStock?: boolean
   stockQuantity?: number | null
   lowStockThreshold?: number | null
@@ -231,6 +232,7 @@ export interface ProductInput {
   sortOrder?: number
   availabilityStatus?: AvailabilityStatus
   quickModifiers?: string[]
+  requiresPrep?: boolean
   trackStock?: boolean
   stockQuantity?: number
   lowStockThreshold?: number
@@ -310,6 +312,7 @@ export interface AdminProduct {
   availabilityNote: string | null
   availabilityNotePublic: boolean
   quickModifiers?: string[]
+  requiresPrep: boolean
   trackStock: boolean
   stockQuantity: number
   lowStockThreshold: number
@@ -324,6 +327,7 @@ export interface StockProductSummary {
   name: string
   availabilityStatus: AvailabilityStatus
   availabilityNote: string | null
+  requiresPrep: boolean
   trackStock: boolean
   stockQuantity: number
   lowStockThreshold: number

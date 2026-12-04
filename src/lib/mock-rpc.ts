@@ -128,6 +128,7 @@ function getStore(): MockStore {
           const fallback = INITIAL_PRODUCTS.find((ip) => ip.id === p.id)
           return {
             ...p,
+            requiresPrep: p.requiresPrep ?? fallback?.requiresPrep ?? true,
             trackStock: p.trackStock ?? fallback?.trackStock ?? false,
             stockQuantity: p.stockQuantity ?? fallback?.stockQuantity ?? 0,
             lowStockThreshold: p.lowStockThreshold ?? fallback?.lowStockThreshold ?? 5,
@@ -319,6 +320,7 @@ export async function mockRpc<T>(name: string, params: Record<string, unknown> =
                   ? p.availabilityNote
                   : null,
               quickModifiers: p.quickModifiers ?? [],
+              requiresPrep: p.requiresPrep,
               trackStock: p.trackStock,
               stockQuantity: p.trackStock ? p.stockQuantity : null,
               lowStockThreshold: p.trackStock ? p.lowStockThreshold : null,
@@ -440,11 +442,16 @@ export async function mockRpc<T>(name: string, params: Record<string, unknown> =
         })
       }
 
+      const needsPrep = items.some((item) => {
+        const prod = store.products.find((p) => p.id === item.productId)
+        return prod ? prod.requiresPrep : true
+      })
+
       const order: StaffOrder = {
         id: orderId,
         orderNumber,
         source: 'ONLINE',
-        status: 'NEW',
+        status: needsPrep ? 'NEW' : 'READY',
         paymentStatus: 'WAITING',
         totalAmount: Math.round(totalAmount * 100) / 100,
         paidAmount: 0,
@@ -521,9 +528,47 @@ export async function mockRpc<T>(name: string, params: Record<string, unknown> =
       return result as T
     }
 
+    case 'public_cancel_order': {
+      const orderNumber = Number(params.p_order_number)
+      const token = String(params.p_tracking_token || '').trim()
+
+      const order = store.orders.find((o) => o.orderNumber === orderNumber)
+      if (!order || store.trackingTokens[order.id] !== token) {
+        throw new AppError('Sipariş bulunamadı.')
+      }
+      if (order.status === 'CANCELLED') {
+        throw new AppError('Bu sipariş zaten iptal edilmiş.')
+      }
+      if (order.status !== 'NEW') {
+        throw new AppError('Siparişiniz mutfakta hazırlanmaya başlandığı için iptal edilemez.')
+      }
+      if (now.getTime() - new Date(order.createdAt).getTime() > 30_000) {
+        throw new AppError('30 saniyelik iptal süresi dolmuştur.')
+      }
+
+      order.status = 'CANCELLED'
+      order.cancellationReason = 'Müşteri ilk 30 saniye içinde iptal etti'
+      order.updatedAt = now.toISOString()
+
+      const restockAll = Array.from(new Set(order.items.map((i) => i.productId)))
+      returnOrderStock(
+        store,
+        order,
+        'NEW',
+        'ORDER_CANCEL_RETURN',
+        restockAll,
+        `Müşteri 30 sn iptali #${order.orderNumber}`,
+        'Müşteri',
+        now.toISOString(),
+      )
+
+      persistStore()
+      return true as T
+    }
+
     case 'public_display_orders': {
       const display = store.orders
-        .filter((o) => o.status === 'PREPARING' || o.status === 'READY')
+        .filter((o) => o.status === 'NEW' || o.status === 'PREPARING' || o.status === 'READY')
         .map((o) => ({
           orderNumber: o.orderNumber,
           status: o.status,
@@ -607,7 +652,7 @@ export async function mockRpc<T>(name: string, params: Record<string, unknown> =
 
     case 'staff_orders': {
       const staff = resolveStaff(String(params.p_token || ''))
-      const mode = (params.p_mode as 'ACTIVE' | 'ALL') || 'ACTIVE'
+      const mode = (params.p_mode as 'ACTIVE' | 'ALL' | 'DELIVERED_TODAY') || 'ACTIVE'
       const search = params.p_search ? String(params.p_search).trim().toLowerCase() : null
 
       let list = [...store.orders]
@@ -622,9 +667,22 @@ export async function mockRpc<T>(name: string, params: Record<string, unknown> =
               now.getTime() - new Date(o.updatedAt).getTime() <= 3 * 60 * 1000),
         )
       } else if (staff.role === 'CASHIER') {
-        list = list.filter(
-          (o) => o.status === 'NEW' || o.status === 'PREPARING' || o.status === 'READY',
-        )
+        if (mode === 'DELIVERED_TODAY') {
+          const todayPrefix = now.toISOString().slice(0, 10)
+          list = list
+            .filter(
+              (o) =>
+                o.status === 'DELIVERED' &&
+                o.deliveredAt !== null &&
+                o.deliveredAt.slice(0, 10) === todayPrefix,
+            )
+            .sort((a, b) => new Date(b.deliveredAt!).getTime() - new Date(a.deliveredAt!).getTime())
+            .slice(0, 25)
+        } else {
+          list = list.filter(
+            (o) => o.status === 'NEW' || o.status === 'PREPARING' || o.status === 'READY',
+          )
+        }
       } else if (mode === 'ACTIVE') {
         list = list.filter((o) => o.status !== 'DELIVERED' && o.status !== 'CANCELLED')
       }
@@ -735,11 +793,16 @@ export async function mockRpc<T>(name: string, params: Record<string, unknown> =
         note: null,
       }
 
+      const needsPrep = items.some((item) => {
+        const prod = store.products.find((p) => p.id === item.productId)
+        return prod ? prod.requiresPrep : true
+      })
+
       const order: StaffOrder = {
         id: orderId,
         orderNumber,
         source: 'CASHIER',
-        status: 'NEW',
+        status: needsPrep ? 'NEW' : 'READY',
         paymentStatus: 'PAID',
         totalAmount,
         paidAmount: totalAmount,
@@ -948,6 +1011,42 @@ export async function mockRpc<T>(name: string, params: Record<string, unknown> =
         'ORDER_CANCEL_RETURN',
         restockProductIds,
         `Sipariş iptali #${order.orderNumber} (${reason})`,
+        staff.displayName,
+        now.toISOString(),
+      )
+
+      persistStore()
+      return true as T
+    }
+
+    case 'staff_mark_no_show': {
+      const staff = resolveStaff(String(params.p_token || ''))
+      if (staff.role !== 'CASHIER' && staff.role !== 'MANAGER') {
+        throw new AppError('Bu işlem için yetkiniz yok.')
+      }
+      const orderId = String(params.p_order_id || '')
+      const restockProductIds = (params.p_restock_product_ids as string[] | null | undefined) ?? null
+
+      const order = store.orders.find((o) => o.id === orderId)
+      if (!order) throw new AppError('Sipariş bulunamadı.')
+      if (order.status !== 'READY') {
+        throw new AppError('Yalnız hazır durumdaki siparişler teslim alınmadı olarak kapatılabilir.')
+      }
+
+      order.status = 'CANCELLED'
+      if (order.paidAmount > 0.005) {
+        order.paymentStatus = 'REFUND_PENDING'
+      }
+      order.cancellationReason = 'Teslim alınmadı'
+      order.updatedAt = now.toISOString()
+
+      returnOrderStock(
+        store,
+        order,
+        'READY',
+        'ORDER_CANCEL_RETURN',
+        restockProductIds,
+        `Teslim alınmadı #${order.orderNumber}`,
         staff.displayName,
         now.toISOString(),
       )
@@ -1404,6 +1503,7 @@ export async function mockRpc<T>(name: string, params: Record<string, unknown> =
         existing.sortOrder = p.sortOrder ?? 10
         if (p.imageUrl !== undefined) existing.imageUrl = p.imageUrl
         if (p.quickModifiers !== undefined) existing.quickModifiers = p.quickModifiers
+        if (p.requiresPrep !== undefined) existing.requiresPrep = Boolean(p.requiresPrep)
 
         if (p.availabilityStatus) {
           existing.availabilityStatus = p.availabilityStatus
@@ -1487,6 +1587,7 @@ export async function mockRpc<T>(name: string, params: Record<string, unknown> =
           availabilityNote,
           availabilityNotePublic,
           quickModifiers: p.quickModifiers ?? [],
+          requiresPrep: p.requiresPrep !== undefined ? Boolean(p.requiresPrep) : true,
           trackStock,
           stockQuantity,
           lowStockThreshold,
@@ -1557,6 +1658,7 @@ export async function mockRpc<T>(name: string, params: Record<string, unknown> =
           name: p.name,
           availabilityStatus: p.availabilityStatus,
           availabilityNote: p.availabilityNote,
+          requiresPrep: p.requiresPrep,
           trackStock: p.trackStock,
           stockQuantity: p.stockQuantity,
           lowStockThreshold: p.lowStockThreshold,

@@ -70,6 +70,7 @@ export function ProductFormModal({
     product ? product.price.toFixed(2).replace('.', ',') : '',
   )
   const [sortText, setSortText] = useState(String(product?.sortOrder ?? 0))
+  const [requiresPrep, setRequiresPrep] = useState(product?.requiresPrep ?? true)
   const [trackStock, setTrackStock] = useState(product?.trackStock ?? false)
   const [stockQtyText, setStockQtyText] = useState(String(product?.stockQuantity ?? 0))
   const [lowThresholdText, setLowThresholdText] = useState(String(product?.lowStockThreshold ?? 5))
@@ -179,6 +180,7 @@ export function ProductFormModal({
         sortOrder,
         availabilityStatus: product?.availabilityStatus ?? 'ACTIVE',
         quickModifiers: modifiers,
+        requiresPrep,
         trackStock,
         stockQuantity: trackStock ? (stockQuantity ?? 0) : 0,
         lowStockThreshold: trackStock ? (lowStockThreshold ?? 5) : 5,
@@ -447,6 +449,23 @@ export function ProductFormModal({
 
           <div className="col-12">
             <div className="p-3 border rounded-3 bg-light">
+              <div className="form-check form-switch mb-2">
+                <input
+                  id="product-requires-prep"
+                  type="checkbox"
+                  role="switch"
+                  className="form-check-input"
+                  checked={requiresPrep}
+                  onChange={(event) => setRequiresPrep(event.target.checked)}
+                />
+                <label className="form-check-label fw-semibold" htmlFor="product-requires-prep">
+                  🍳 Mutfak Hazırlığı Gerektirir
+                </label>
+              </div>
+              <div className="form-text mb-3">
+                Kapalıysa (örn. Su, Ayran, paketli ürünler), yalnızca bu tür ürünlerden oluşan siparişler mutfağa düşmeden doğrudan Teslime Hazır olur.
+              </div>
+
               <div className="form-check form-switch mb-2">
                 <input
                   id="product-track-stock"

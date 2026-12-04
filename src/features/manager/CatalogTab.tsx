@@ -479,15 +479,26 @@ export function CatalogTab({ token }: { token: string }) {
                               {product.description}
                             </div>
                           ) : null}
-                          {product.quickModifiers && product.quickModifiers.length > 0 ? (
-                            <div className="mt-1">
-                              <span
-                                className="badge bg-light text-primary border"
-                                title={`Seçenekler: ${product.quickModifiers.join(', ')}`}
-                                style={{ fontSize: '0.73rem', fontWeight: 500 }}
-                              >
-                                🏷️ {product.quickModifiers.length} seçenek
-                              </span>
+                          {!product.requiresPrep || (product.quickModifiers && product.quickModifiers.length > 0) ? (
+                            <div className="mt-1 d-flex flex-wrap gap-1">
+                              {!product.requiresPrep ? (
+                                <span
+                                  className="badge bg-success-subtle text-success-emphasis border border-success-subtle"
+                                  title="Mutfak hazırlığı gerektirmez; sadece bu ürünlerden oluşan siparişler direkt Hazır olur"
+                                  style={{ fontSize: '0.73rem', fontWeight: 500 }}
+                                >
+                                  ⚡ Direkt Hazır
+                                </span>
+                              ) : null}
+                              {product.quickModifiers && product.quickModifiers.length > 0 ? (
+                                <span
+                                  className="badge bg-light text-primary border"
+                                  title={`Seçenekler: ${product.quickModifiers.join(', ')}`}
+                                  style={{ fontSize: '0.73rem', fontWeight: 500 }}
+                                >
+                                  🏷️ {product.quickModifiers.length} seçenek
+                                </span>
+                              ) : null}
                             </div>
                           ) : null}
                         </td>

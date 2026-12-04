@@ -54,6 +54,14 @@ export function WaitingDisplayPage() {
 
   const orders = useMemo(() => data ?? [], [data])
 
+  const queued = useMemo(
+    () =>
+      orders
+        .filter((order) => order.status === 'NEW')
+        .sort((a, b) => a.orderNumber - b.orderNumber),
+    [orders],
+  )
+
   const preparing = useMemo(
     () =>
       orders
@@ -70,7 +78,7 @@ export function WaitingDisplayPage() {
     [orders],
   )
 
-  const total = preparing.length + ready.length
+  const total = queued.length + preparing.length + ready.length
 
   return (
     <div className="waiting-screen">
@@ -166,7 +174,25 @@ export function WaitingDisplayPage() {
           </div>
         </div>
       ) : (
-        <div className="waiting-grid">
+        <>
+          {queued.length > 0 ? (
+            <div
+              className="d-flex flex-wrap align-items-center gap-2 mb-3 p-3 rounded-3"
+              style={{ background: 'rgba(255,255,255,0.08)', border: '1px solid rgba(255,255,255,0.14)' }}
+              aria-label="Sırada bekleyen siparişler"
+            >
+              <span className="small fw-semibold text-uppercase" style={{ color: 'rgba(255,255,255,0.75)' }}>
+                Sırada / Alınanlar:
+              </span>
+              {queued.map((order) => (
+                <span key={order.orderNumber} className="badge text-bg-info fs-6 text-tabular">
+                  #{order.orderNumber}
+                </span>
+              ))}
+            </div>
+          ) : null}
+
+          <div className="waiting-grid">
           <section className="waiting-column" aria-label="Hazırlanıyor">
             <h2 className="waiting-column-title is-preparing-title">Hazırlanıyor</h2>
             {preparing.length === 0 ? (
@@ -252,7 +278,8 @@ export function WaitingDisplayPage() {
               </div>
             )}
           </section>
-        </div>
+          </div>
+        </>
       )}
     </div>
   )

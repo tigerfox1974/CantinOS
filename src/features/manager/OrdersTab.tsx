@@ -29,6 +29,8 @@ export function OrdersTab({ token }: { token: string }) {
   const [priorityRemoveTarget, setPriorityRemoveTarget] = useState<StaffOrder | null>(null)
   const [cancelTarget, setCancelTarget] = useState<StaffOrder | null>(null)
   const [cancelRestockIds, setCancelRestockIds] = useState<string[]>([])
+  const [noShowTarget, setNoShowTarget] = useState<StaffOrder | null>(null)
+  const [noShowRestockIds, setNoShowRestockIds] = useState<string[]>([])
   const [adjustTarget, setAdjustTarget] = useState<StaffOrder | null>(null)
   const [refundTarget, setRefundTarget] = useState<StaffOrder | null>(null)
   const [actionBusy, setActionBusy] = useState(false)
@@ -123,6 +125,23 @@ export function OrdersTab({ token }: { token: string }) {
     } catch (cause) {
       setActionError(toUserMessage(cause))
       setCancelTarget(null)
+    } finally {
+      setActionBusy(false)
+    }
+  }
+
+  const handleMarkNoShow = async (order: StaffOrder) => {
+    setActionBusy(true)
+    setActionError(null)
+    try {
+      await staffOrderApi.markNoShow(token, order.id, noShowRestockIds)
+      setSuccess(`#${order.orderNumber} siparişi "Teslim Alınmadı" olarak kapatıldı.`)
+      setNoShowTarget(null)
+      setNoShowRestockIds([])
+      await refresh()
+    } catch (cause) {
+      setActionError(toUserMessage(cause))
+      setNoShowTarget(null)
     } finally {
       setActionBusy(false)
     }
@@ -243,6 +262,10 @@ export function OrdersTab({ token }: { token: string }) {
                 setCancelRestockIds([])
                 setCancelTarget(order)
               }}
+              onMarkNoShow={() => {
+                setNoShowRestockIds([])
+                setNoShowTarget(order)
+              }}
               onRefund={() => setRefundTarget(order)}
             />
           ))}
@@ -354,6 +377,38 @@ export function OrdersTab({ token }: { token: string }) {
             onChange={setCancelRestockIds}
           />
         </ReasonDialog>
+      ) : null}
+
+      {noShowTarget ? (
+        <ConfirmDialog
+          open
+          title={`Sipariş #${noShowTarget.orderNumber} teslim alınmadı`}
+          message={
+            <div className="small">
+              <p className="mb-2">
+                Hazır bekleyen #{noShowTarget.orderNumber} siparişi teslim alınmadı olarak iptal edilecek ve varsa stok iade kuralları uygulanacak.
+              </p>
+              <RestockDecisionList
+                token={token}
+                order={noShowTarget}
+                selectedIds={noShowRestockIds}
+                onChange={setNoShowRestockIds}
+              />
+            </div>
+          }
+          confirmLabel="Teslim Alınmadı Olarak Kapat"
+          variant="warning"
+          busy={actionBusy}
+          onConfirm={() => {
+            void handleMarkNoShow(noShowTarget)
+          }}
+          onCancel={() => {
+            if (!actionBusy) {
+              setNoShowTarget(null)
+              setNoShowRestockIds([])
+            }
+          }}
+        />
       ) : null}
 
       {adjustTarget ? (

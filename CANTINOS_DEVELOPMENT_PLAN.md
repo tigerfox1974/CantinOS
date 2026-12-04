@@ -13,7 +13,7 @@
 | Aşama | Hedef | Toplam Görev | Tamamlanan | Durum |
 |---|---|---|---|---|
 | **Aşama 1** | Kritik Düzeltmeler & Güvenlik (Canlı Öncesi) | 9 | 9 | ✅ Tamamlandı |
-| **Aşama 2** | Operasyonel İyileştirmeler (Tablet POS, Hız & Kararlılık) | 9 | 0 | ⏳ Bekliyor |
+| **Aşama 2** | Operasyonel İyileştirmeler (Tablet POS, Hız & Kararlılık) | 10 | 10 | ✅ Tamamlandı |
 | **Aşama 3** | Yeni Özellikler & Katma Değer | 7 | 0 | ⏳ Bekliyor |
 
 ---
@@ -57,29 +57,30 @@ Amaç: Teneffüs yoğunluğunda hem **dokunmatik tablet POS** hem **PC/Laptop** 
 ### 2.1 Kasa (POS) — Tablet Öncelikli (Touch-First) Hızlandırma
 > **Tasarım İlkesi:** Kasa cihazı **dokunmatik tablet** olduğunda `F1`/`F2`/`Enter` klavye kısayolları tek başına işe yaramaz. Bu yüzden tüm temel hızlandırmalar **dokunmatik ekran** üzerinden tek dokunuşla çalışacak şekilde tasarlanır; klavye kısayolları yalnızca PC/Laptop kullanılan yerler için ikincil katman olarak eklenir.
 
-- [ ] **2.1.1 Tablet POS Tek Dokunuşla Ödeme (1-Tap Checkout):**
+- [x] **2.1.1 Tablet POS Tek Dokunuşla Ödeme (1-Tap Checkout):**
   - Sepet doluysa ekranın alt sabit alanında büyük dokunmatik butonlar sun (`48px+` yükseklik):
     - **`💵 Tam Nakit (Satışı Bitir)`** → Tek dokunuşta tam tutarla nakit satışı kapatır.
     - **`💳 Kart (Satışı Bitir)`** → Tek dokunuşta kart satışını kapatır.
     - **`💵 Nakit (Para Üstü Hesapla)`** → Para üstü verilecekse hızlı banknot pad'ini (`50`, `100`, `200`, `500`) açar.
-- [ ] **2.1.2 "Fişi Otomatik Aç" ayarı ve hızlı yazdırma:** Kasa üst çubuğuna aç/kapa anahtarı ekle; kapalıyken her satış/teslimatta modal açılıp ekranı kilitlemesin, bunun yerine köşede tek tık **"Son Fişi Yazdır"** kısayolu dursun.
-- [ ] **2.1.3 Sabit Bölünmüş Görünüm & Hızlı Ürün Şeridi:** Geniş tablet/monitörde Teslimat İstasyonu'nu sağda sabit tutabilme seçeneği ve en sık satılan 6–8 ürün için üstte hızlı erişim şeridi.
-- [ ] **2.1.4 PC/Laptop için opsiyonel klavye kısayolları:** Fiziksel klavye bağlı kasalarda isteğe bağlı `F1` (Tam Nakit), `F2` (Kart), `Enter` (Onayla), `Esc` (Temizle) kısayolları (dokunmatik tabletlerde gizli/engelsiz).
+- [x] **2.1.2 "Fişi Otomatik Aç" ayarı ve hızlı yazdırma:** Kasa üst çubuğuna aç/kapa anahtarı ekle; kapalıyken her satış/teslimatta modal açılıp ekranı kilitlemesin, bunun yerine köşede tek tık **"Son Fişi Yazdır"** kısayolu dursun.
+- [x] **2.1.3 Sabit Bölünmüş Görünüm & Hızlı Ürün Şeridi:** Geniş tablet/monitörde Teslimat İstasyonu'nu sağda sabit tutabilme seçeneği ve en sık satılan 6–8 ürün için üstte hızlı erişim şeridi.
+- [x] **2.1.4 PC/Laptop için opsiyonel klavye kısayolları:** Fiziksel klavye bağlı kasalarda isteğe bağlı `F1` (Tam Nakit), `F2` (Kart), `Enter` (Onayla), `Esc` (Temizle) kısayolları (dokunmatik tabletlerde gizli/engelsiz).
+- [x] **2.1.5 Kasa salt-okunur "Bugünkü Son Teslim Edilenler" görünümü:** Kasa Teslimatlar panelinde bugünkü son 25 teslim edilmiş siparişi salt-okunur listeleyip sonradan fiş yazdırma (`🧾 Fiş`) imkânı sun (iptal/iade/değişiklik yetkisi yöneticide kalır).
 
 ### 2.2 Sipariş Akışı ve Müşteri Deneyimi
-- [ ] **2.2.1 Hazırlama gerektirmeyen ürünlerin otomatik `READY` olması:** `products.requires_prep` alanı ekle; yalnızca `requires_prep = false` olan ürünlerden oluşan siparişler mutfağa düşmeden doğrudan `READY` olarak açılsın (kasa/online dahil).
-- [ ] **2.2.2 Müşteri "Aktif Siparişlerim" & Tek Tık İptal (30 sn):**
+- [x] **2.2.1 Hazırlama gerektirmeyen ürünlerin otomatik `READY` olması:** `products.requires_prep` alanı ekle; yalnızca `requires_prep = false` olan ürünlerden oluşan siparişler mutfağa düşmeden doğrudan `READY` olarak açılsın (kasa/online dahil).
+- [x] **2.2.2 Müşteri "Aktif Siparişlerim" & Tek Tık İptal (30 sn):**
   - Sipariş sonrası gizli takip bağlantısını tarayıcı `localStorage`'ında (son 24 saat) sakla ve müşteri menüsünün üstünde *"Aktif Siparişiniz #1004 — Takip Et"* çubuğu göster.
   - `NEW` durumundaki siparişi ilk 30 saniyede iptal etme (`public_cancel_order`) ve stokları geri ekleme akışını ekle.
-- [ ] **2.2.3 Müşteri menüsünde `quickModifiers` & Sunucu Saati:**
+- [x] **2.2.3 Müşteri menüsünde `quickModifiers` & Sunucu Saati:**
   - `ProductCard` / `CartPanel` içinde ürünün `quickModifiers` seçeneklerini müşteriye tek tık hapları olarak sun.
   - Özel teslim saati doğrulamasını istemci saati yerine sunucu `Asia/Nicosia` saatine hizala.
-- [ ] **2.2.4 Teslim Alınmayan (No-Show) Sipariş Kapatma & Kısmi Düzeltmede İade Durumu:**
+- [x] **2.2.4 Teslim Alınmayan (No-Show) Sipariş Kapatma & Kısmi Düzeltmede İade Durumu:**
   - Hedef saatinden 15+ dk geçmiş `READY` siparişlerde uyarı göster ve Kasiyer/Yöneticiye *"Teslim Alınmadı"* kapatma aksiyonu (+ ürün kuralına göre stok geri ekleme) ver.
   - `staff_adjust_order` sonrası `paidAmount > totalAmount` olursa `payment_status = 'REFUND_PENDING'` olarak işaretle.
 
 ### 2.3 Gerçek Zamanlılık ve Ağ Dayanıklılığı
-- [ ] **2.3.1 Hibrit Supabase Realtime + Çevrimdışı (Offline) Koruması:**
+- [x] **2.3.1 Hibrit Supabase Realtime + Çevrimdışı (Offline) Koruması:**
   - `usePolling` içine `navigator.onLine` dinleyicisi ve hata anında exponential backoff ekle; internet yokken personel işlem butonlarını kilitleyip *"Bağlantı yok"* uyarısı göster.
   - `orders` ve `products` değişiklikleri için Supabase Realtime aboneliği ekle (bağlantı koparsa otomatik polling'e dön; Bekleme Ekranı dahil `NEW` siparişleri de opsiyonel "Sırada" sütununda göster).
 
@@ -120,4 +121,5 @@ Amaç: Ürünü okul kantini ve veli/öğrenci ekosistemi için benzersiz kılan
 |---|---|---|---|
 | 2026-12-04 | Başlangıç | Sistem denetimi tamamlandı ([CANTINOS_SYSTEM_AUDIT.md](file:///c:/Users/user/CantinOS/CANTINOS_SYSTEM_AUDIT.md)) ve 3 aşamalı geliştirme planı oluşturuldu. | Salt okunur inceleme tamamlandı |
 | 2026-12-04 | Aşama 1 (1.1–1.3) | Kasa `NEW`/`PREPARING` görünürlüğü, demo-SQL eşitlemesi, kategori ikonu, özet/kapanış ayrımı, mutfak slot zamanlama & iptal/ses uyarıları, online spam & login kilidi, Edge Function CORS ve Vercel CSP eklendi (`0013_stage1_fixes.sql`). | `schema:build`, `npm run build`, `vitest run` doğrulandı |
+| 2026-12-04 | Aşama 2 (2.1–2.3) | Tablet POS 1-dokunuş ödeme, Oto Fiş & Son Fiş kısayolu, sabit teslime hazır paneli, hızlı ürün şeridi, F1/F2/Esc kısayolları, kasa salt-okunur `DELIVERED_TODAY`, `requires_prep` otomatik `READY`, müşteri 30 sn iptali & son siparişler çubuğu, `quickModifiers`, no-show kapatma ve hibrit Realtime + offline/backoff koruması eklendi (`0014_stage2_operational.sql`). | `schema:build` (14 migration), `npm run build`, `vitest run` (32/32 test) doğrulandı |
 | 2026-11-30 | Altyapı (Ön Çalışma) | Ürün bazlı stok takibi, uyarı limiti (`Son X adet`), otomatik `Tükendi`, `stock_movements` günlüğü ve 3 iade kuralı eklendi (`0012_stock_management.sql`). | `schema:build`, `npm run build`, `vitest run` (29/29 test) |

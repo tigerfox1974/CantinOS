@@ -7,6 +7,7 @@ import { formatDateTime, formatMoney } from '../../lib/format'
 import { LIVE_INTERVAL_MS, usePolling } from '../../lib/polling'
 import type { OnlineOrderResult, TrackingOrder } from '../../types/domain'
 import type { OrderSnapshot } from './cart'
+import { CustomerCancelButton } from './CustomerCancelButton'
 import { OrderTimeline } from './OrderTimeline'
 
 interface SummaryItem {
@@ -135,8 +136,25 @@ export function OrderSuccessModal({ open, result, snapshot, onClose }: OrderSucc
           Sipariş iptal edildi. Ayrıntılı bilgi için işletmeye başvurun.
         </div>
       ) : order ? (
-        <OrderTimeline status={order.status} />
-      ) : null}
+        <>
+          <CustomerCancelButton
+            orderNumber={result.orderNumber}
+            trackingToken={result.trackingToken}
+            status={order.status}
+            createdAt={order.createdAt}
+            onCancelled={() => void trackState.refresh()}
+          />
+          <OrderTimeline status={order.status} />
+        </>
+      ) : (
+        <CustomerCancelButton
+          orderNumber={result.orderNumber}
+          trackingToken={result.trackingToken}
+          status={status}
+          createdAt={result.createdAt}
+          onCancelled={() => void trackState.refresh()}
+        />
+      )}
 
       {trackState.error ? (
         <div className="small text-body-secondary mb-2">

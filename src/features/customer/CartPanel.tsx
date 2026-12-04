@@ -85,6 +85,39 @@ export function CartPanel({
                 </div>
 
                 <div className="d-flex flex-wrap align-items-center gap-2" style={{ gridColumn: '1 / -1' }}>
+                  {line.quickModifiers && line.quickModifiers.length > 0 ? (
+                    <div className="d-flex flex-wrap gap-1 w-100">
+                      {line.quickModifiers.map((mod) => {
+                        const isSelected = line.lineNote.includes(mod)
+                        return (
+                          <button
+                            key={mod}
+                            type="button"
+                            className={`badge border text-decoration-none btn-mod-chip ${
+                              isSelected ? 'bg-primary text-white border-primary' : 'bg-white text-secondary'
+                            }`}
+                            onClick={() => {
+                              let nextNote = line.lineNote.trim()
+                              if (isSelected) {
+                                nextNote = nextNote
+                                  .replace(mod, '')
+                                  .replace(/\s*,\s*,/g, ',')
+                                  .replace(/^,\s*/, '')
+                                  .replace(/,\s*$/, '')
+                                  .trim()
+                              } else {
+                                nextNote = nextNote ? `${nextNote}, ${mod}` : mod
+                              }
+                              onNoteChange(line.productId, nextNote)
+                            }}
+                          >
+                            {mod}
+                          </button>
+                        )
+                      })}
+                    </div>
+                  ) : null}
+
                   <div className="qty-control" role="group" aria-label={`${line.name} adedi`}>
                     <button
                       type="button"

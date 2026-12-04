@@ -12,12 +12,15 @@ import {
   openProblemCount,
 } from './orderUtils'
 
+const NO_SHOW_MINUTES = 15
+
 interface OrderListCardProps {
   order: StaffOrder
   onOpenDetail: () => void
   onTogglePriority: () => void
   onAdjust: () => void
   onCancel: () => void
+  onMarkNoShow?: () => void
   onRefund: () => void
 }
 
@@ -27,12 +30,18 @@ export function OrderListCard({
   onTogglePriority,
   onAdjust,
   onCancel,
+  onMarkNoShow,
   onRefund,
 }: OrderListCardProps) {
   const problemCount = openProblemCount(order)
   const adjustDisabled = !isAdjustable(order.status)
   const cancelDisabled = !isCancellable(order.status)
   const refundDisabled = !isRefundable(order)
+  const readyMinutes =
+    order.status === 'READY'
+      ? Math.floor((Date.now() - new Date(order.updatedAt).getTime()) / 60000)
+      : 0
+  const overdueReady = order.status === 'READY' && readyMinutes >= NO_SHOW_MINUTES
 
   return (
     <article className={`surface-card p-3${order.priorityOverride ? ' border-warning' : ''}`}>
@@ -43,6 +52,9 @@ export function OrderListCard({
           <OrderStatusBadge status={order.status} />
           <PaymentStatusBadge status={order.paymentStatus} orderStatus={order.status} />
           {order.priorityOverride ? <span className="badge text-bg-warning">Öncelikli</span> : null}
+          {overdueReady ? (
+            <span className="badge text-bg-warning text-dark">⏰ {readyMinutes} dk bekledi</span>
+          ) : null}
           {problemCount > 0 ? (
             <span className="badge text-bg-danger">{problemCount} açık sorun</span>
           ) : null}
@@ -109,6 +121,16 @@ export function OrderListCard({
         >
           İptal
         </button>
+        {overdueReady && onMarkNoShow ? (
+          <button
+            type="button"
+            className="btn btn-sm btn-outline-warning text-dark"
+            onClick={onMarkNoShow}
+            title="Hazır bekleyen ve teslim alınmayan siparişi kapat"
+          >
+            Teslim Alınmadı
+          </button>
+        ) : null}
         <button
           type="button"
           className="btn btn-sm btn-outline-dark"

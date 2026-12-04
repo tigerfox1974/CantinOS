@@ -296,7 +296,7 @@ begin
     v_p_stock := (public.staff_save_product(
       v_manager,
       jsonb_build_object(
-        'categoryId', v_cat_id,
+        'categoryId', v_cat,
         'name', 'Kabul Stoklu Ürün',
         'price', 20,
         'trackStock', true,
@@ -355,11 +355,11 @@ begin
   ------------------------------------------------------------------
   -- 12) Aşama 1: kategori ikonu ve kasiyer aktif sipariş görünürlüğü
   ------------------------------------------------------------------
-  update public.categories set icon = '🥪' where id = v_cat_id;
+  update public.categories set icon = '🥪' where id = v_cat;
   if not exists (
     select 1
       from jsonb_array_elements(public.staff_categories_admin(v_manager)) c
-     where c ->> 'id' = v_cat_id::text
+     where c ->> 'id' = v_cat::text
        and c ->> 'icon' = '🥪'
   ) then
     raise exception 'KABUL BAŞARISIZ: staff_categories_admin icon alanını döndürmedi.';
@@ -372,6 +372,74 @@ begin
   ) then
     raise exception 'KABUL BAŞARISIZ: kasiyer aktif siparişleri göremedi.';
   end if;
+
+  ------------------------------------------------------------------
+  -- 13) Aşama 2: requires_prep=false otomatik READY, 30 sn müşteri iptali,
+  --     no-show kapatma ve DELIVERED_TODAY salt-okunur liste
+  ------------------------------------------------------------------
+  declare
+    v_p_noprep uuid;
+    v_noprep_order jsonb;
+    v_noprep_id uuid;
+    v_cancel_order jsonb;
+    v_cancel_no bigint;
+  begin
+    v_p_noprep := (public.staff_save_product(
+      v_manager,
+      jsonb_build_object(
+        'categoryId', v_cat,
+        'name', 'Kabul Hazır İçecek',
+        'price', 15,
+        'requiresPrep', false,
+        'trackStock', true,
+        'stockQuantity', 5,
+        'lowStockThreshold', 2,
+        'stockRestockRule', 'ALWAYS'
+      )
+    ) ->> 'id')::uuid;
+
+    v_noprep_order := public.staff_create_cashier_order(
+      v_cashier,
+      jsonb_build_array(jsonb_build_object('productId', v_p_noprep, 'quantity', 1)),
+      'CASH', 15, null, null
+    );
+    v_noprep_id := (v_noprep_order ->> 'orderId')::uuid;
+
+    if (select order_status from public.orders where id = v_noprep_id) <> 'READY' then
+      raise exception 'KABUL BAŞARISIZ: requires_prep=false kasa siparişi direkt READY olmadı.';
+    end if;
+
+    perform public.staff_set_order_status(v_cashier, v_noprep_id, 'DELIVERED');
+    if not exists (
+      select 1
+        from jsonb_array_elements(public.staff_orders(v_cashier, 'DELIVERED_TODAY', null)) o
+       where (o ->> 'id')::uuid = v_noprep_id
+    ) then
+      raise exception 'KABUL BAŞARISIZ: kasiyer DELIVERED_TODAY listesinde teslim edilmiş siparişi göremedi.';
+    end if;
+
+    -- No-show testi: online READY siparişi teslim alınmadı kapatılmalı ve ücret varsa REFUND_PENDING olmalı
+    v_noprep_order := public.create_online_order(
+      'No Show Öğrenci', '0555 222 1100', jsonb_build_object('type', 'NOW'), null,
+      jsonb_build_array(jsonb_build_object('productId', v_p_noprep, 'quantity', 1))
+    );
+    v_noprep_id := (v_noprep_order ->> 'orderId')::uuid;
+    perform public.staff_mark_no_show(v_cashier, v_noprep_id, array[v_p_noprep]);
+    if (select order_status from public.orders where id = v_noprep_id) <> 'CANCELLED' then
+      raise exception 'KABUL BAŞARISIZ: staff_mark_no_show siparişi CANCELLED yapmadı.';
+    end if;
+
+    -- 30 sn müşteri iptali
+    v_cancel_order := public.create_online_order(
+      'Hızlı İptal', '0555 111 9988', jsonb_build_object('type', 'NOW'), null,
+      jsonb_build_array(jsonb_build_object('productId', v_p1, 'quantity', 1))
+    );
+    v_cancel_no := (v_cancel_order ->> 'orderNumber')::bigint;
+    perform public.public_cancel_order(v_cancel_no, v_cancel_order ->> 'trackingToken');
+    if (select order_status from public.orders where order_number = v_cancel_no) <> 'CANCELLED' then
+      raise exception 'KABUL BAŞARISIZ: public_cancel_order NEW siparişi iptal etmedi.';
+    end if;
+  end;
 
   raise notice 'TÜM SQL KABUL SENARYOLARI GEÇTİ.';
 end $$;

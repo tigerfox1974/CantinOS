@@ -1,7 +1,30 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { invalidateStore } from './mock-rpc'
+import { isDemoActive, supabase } from './supabase'
 
 export const LIVE_INTERVAL_MS = 2500
+const MAX_BACKOFF_MS = 20000
+
+/** Tarayıcının çevrimiçi/çevrimdışı durumunu canlı izler. */
+export function useOnlineStatus(): boolean {
+  const [online, setOnline] = useState(() =>
+    typeof navigator === 'undefined' ? true : navigator.onLine,
+  )
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const handleOnline = () => setOnline(true)
+    const handleOffline = () => setOnline(false)
+    window.addEventListener('online', handleOnline)
+    window.addEventListener('offline', handleOffline)
+    return () => {
+      window.removeEventListener('online', handleOnline)
+      window.removeEventListener('offline', handleOffline)
+    }
+  }, [])
+
+  return online
+}
 
 interface PollingState<T> {
   data: T | null
@@ -12,10 +35,10 @@ interface PollingState<T> {
 }
 
 /**
- * 2,5 saniyelik sessiz canlı güncelleme.
- * - Önceki veriyi korur (ekran boşalmaz).
- * - Aynı içerik geldiğinde state'i değiştirmez (gereksiz yeniden render olmaz).
- * - Sekme gizliyken istek atmaz.
+ * Hibrit canlı veri senkronizasyonu:
+ * - Demo modunda BroadcastChannel + 2,5 sn polling.
+ * - Supabase modunda Realtime (orders/products) + fallback polling.
+ * - Çevrimdışı iken gereksiz istek atmaz, hata durumunda üstel backoff uygular.
  */
 export function usePolling<T>(
   loader: () => Promise<T>,
@@ -32,6 +55,7 @@ export function usePolling<T>(
   const mountedRef = useRef(true)
   const inFlightRef = useRef(false)
   const serializedRef = useRef<string>('')
+  const failuresRef = useRef(0)
 
   useEffect(() => {
     mountedRef.current = true
@@ -43,10 +67,12 @@ export function usePolling<T>(
   const run = useCallback(async (force = false) => {
     if (!enabled || inFlightRef.current) return
     if (!force && typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+    if (!force && typeof navigator !== 'undefined' && navigator.onLine === false) return
     inFlightRef.current = true
     try {
       const result = await loaderRef.current()
       if (!mountedRef.current) return
+      failuresRef.current = 0
       const serialized = JSON.stringify(result)
       if (serialized !== serializedRef.current) {
         serializedRef.current = serialized
@@ -56,6 +82,7 @@ export function usePolling<T>(
       setLastUpdatedAt(new Date())
     } catch (cause) {
       if (!mountedRef.current) return
+      failuresRef.current = Math.min(failuresRef.current + 1, 4)
       const message = cause instanceof Error ? cause.message : 'Veriler güncellenemedi.'
       setError(message)
     } finally {
@@ -66,11 +93,24 @@ export function usePolling<T>(
 
   useEffect(() => {
     if (!enabled) return
-    void run(true)
-    const timer = window.setInterval(() => {
-      invalidateStore()
-      void run()
-    }, intervalMs)
+    let disposed = false
+    let timerId: number | null = null
+
+    const scheduleNext = () => {
+      if (disposed || typeof window === 'undefined') return
+      if (timerId !== null) window.clearTimeout(timerId)
+      const delay =
+        failuresRef.current === 0
+          ? intervalMs
+          : Math.min(intervalMs * 2 ** failuresRef.current, MAX_BACKOFF_MS)
+      timerId = window.setTimeout(async () => {
+        invalidateStore()
+        await run()
+        scheduleNext()
+      }, delay)
+    }
+
+    void run(true).then(scheduleNext)
 
     const onVisibility = () => {
       if (document.visibilityState === 'visible') {
@@ -80,9 +120,10 @@ export function usePolling<T>(
     }
     document.addEventListener('visibilitychange', onVisibility)
 
-    // Çoklu sekme ve anlık canlı güncelleme senkronizasyonu
+    // Çoklu sekme, çevrimiçi dönüş ve anlık canlı güncelleme senkronizasyonu
     let channel: BroadcastChannel | null = null
     const handleSync = () => {
+      failuresRef.current = 0
       invalidateStore()
       void run(true)
     }
@@ -98,10 +139,27 @@ export function usePolling<T>(
       }
       window.addEventListener('storage', handleSync)
       window.addEventListener('cantinos_local_sync', handleSync)
+      window.addEventListener('online', handleSync)
+    }
+
+    let realtimeChannel: ReturnType<NonNullable<typeof supabase>['channel']> | null = null
+    if (!isDemoActive && supabase) {
+      try {
+        realtimeChannel = supabase
+          .channel(`cantinos-rt-${Math.random().toString(36).slice(2, 10)}`)
+          .on('postgres_changes', { event: '*', schema: 'public', table: 'orders' }, handleSync)
+          .on('postgres_changes', { event: '*', schema: 'public', table: 'products' }, handleSync)
+          .subscribe()
+      } catch {
+        realtimeChannel = null
+      }
     }
 
     return () => {
-      window.clearInterval(timer)
+      disposed = true
+      if (timerId !== null && typeof window !== 'undefined') {
+        window.clearTimeout(timerId)
+      }
       document.removeEventListener('visibilitychange', onVisibility)
       if (channel) {
         channel.removeEventListener('message', handleSync)
@@ -110,11 +168,16 @@ export function usePolling<T>(
       if (typeof window !== 'undefined') {
         window.removeEventListener('storage', handleSync)
         window.removeEventListener('cantinos_local_sync', handleSync)
+        window.removeEventListener('online', handleSync)
+      }
+      if (realtimeChannel && supabase) {
+        void supabase.removeChannel(realtimeChannel)
       }
     }
   }, [enabled, intervalMs, run])
 
   const refresh = useCallback(() => {
+    failuresRef.current = 0
     invalidateStore()
     return run(true)
   }, [run])

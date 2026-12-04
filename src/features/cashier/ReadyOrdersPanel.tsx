@@ -23,19 +23,25 @@ import {
 interface ReadyOrdersPanelProps {
   token: string
   orders: StaffOrder[]
+  deliveredOrders?: StaffOrder[]
   loading?: boolean
+  loadingDelivered?: boolean
+  offline?: boolean
   cashierName?: string
   onChanged: () => Promise<void>
   onMenuRefresh?: () => Promise<void>
   onShowReceipt: (receipt: CashierOrderResult) => void
 }
 
-type TabFilter = 'ALL' | 'READY' | 'PREPARING'
+type TabFilter = 'ALL' | 'READY' | 'PREPARING' | 'DELIVERED'
 
 export function ReadyOrdersPanel({
   token,
   orders,
+  deliveredOrders = [],
   loading = false,
+  loadingDelivered = false,
+  offline = false,
   cashierName = 'Kasiyer',
   onChanged,
   onMenuRefresh,
@@ -46,10 +52,11 @@ export function ReadyOrdersPanel({
   const [cashOrder, setCashOrder] = useState<StaffOrder | null>(null)
   const [cashReceived, setCashReceived] = useState('')
   const [deliverOrder, setDeliverOrder] = useState<StaffOrder | null>(null)
+  const [noShowOrder, setNoShowOrder] = useState<StaffOrder | null>(null)
   const [busyKey, setBusyKey] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
-  const busy = busyKey !== null
+  const busy = busyKey !== null || offline
   const cashRemaining = cashOrder ? remainingAmount(cashOrder) : 0
   const cashReceivedValue = parseMoneyInput(cashReceived)
   const cashChange = calculateChange(cashReceivedValue, cashRemaining)
@@ -62,7 +69,8 @@ export function ReadyOrdersPanel({
   )
 
   const filteredOrders = useMemo(() => {
-    return orders.filter((order) => {
+    const source = tabFilter === 'DELIVERED' ? deliveredOrders : orders
+    return source.filter((order) => {
       if (tabFilter === 'READY' && order.status !== 'READY') return false
       if (tabFilter === 'PREPARING' && order.status !== 'PREPARING' && order.status !== 'NEW') return false
 
@@ -77,7 +85,7 @@ export function ReadyOrdersPanel({
 
       return true
     })
-  }, [orders, tabFilter, searchQuery])
+  }, [orders, deliveredOrders, tabFilter, searchQuery])
 
   function openCashDialog(order: StaffOrder) {
     setError(null)
@@ -206,6 +214,23 @@ export function ReadyOrdersPanel({
     }
   }
 
+  async function confirmNoShow() {
+    if (!noShowOrder || busy) return
+    setBusyKey(`noshow-${noShowOrder.id}`)
+    setError(null)
+    try {
+      await staffOrderApi.markNoShow(token, noShowOrder.id)
+      setNoShowOrder(null)
+      await onChanged()
+      if (onMenuRefresh) await onMenuRefresh()
+    } catch (cause) {
+      setError(toUserMessage(cause))
+      setNoShowOrder(null)
+    } finally {
+      setBusyKey(null)
+    }
+  }
+
   return (
     <section className="ready-orders-station surface-card p-3" aria-labelledby="ready-orders-heading">
       {/* Başlık ve Sayaç */}
@@ -257,6 +282,15 @@ export function ReadyOrdersPanel({
         >
           🟡 Hazırlanıyor ({preparingCount})
         </button>
+        <button
+          type="button"
+          role="tab"
+          className={`btn btn-sm ${tabFilter === 'DELIVERED' ? 'btn-secondary fw-bold' : 'btn-outline-secondary'}`}
+          aria-selected={tabFilter === 'DELIVERED'}
+          onClick={() => setTabFilter('DELIVERED')}
+        >
+          ✅ Teslim Edilenler ({deliveredOrders.length})
+        </button>
       </div>
 
       {/* Hızlı Sipariş No / Müşteri Arama */}
@@ -292,16 +326,27 @@ export function ReadyOrdersPanel({
         />
       ) : null}
 
-      {loading && orders.length === 0 ? <LoadingBlock label="Siparişler yükleniyor…" /> : null}
+      {((loading && orders.length === 0) || (tabFilter === 'DELIVERED' && loadingDelivered && deliveredOrders.length === 0)) ? (
+        <LoadingBlock label="Siparişler yükleniyor…" />
+      ) : null}
 
-      {!loading && orders.length === 0 ? (
+      {tabFilter !== 'DELIVERED' && !loading && orders.length === 0 ? (
         <EmptyState
           title="Teslim bekleyen sipariş yok"
           description="Mutfak siparişi hazır olarak işaretlediğinde burada görünecektir."
         />
       ) : null}
 
-      {!loading && orders.length > 0 && filteredOrders.length === 0 ? (
+      {tabFilter === 'DELIVERED' && !loadingDelivered && deliveredOrders.length === 0 ? (
+        <EmptyState
+          title="Bugün teslim edilen sipariş yok"
+          description="Teslim ettiğiniz son satışlar burada salt-okunur olarak listelenir."
+        />
+      ) : null}
+
+      {((tabFilter !== 'DELIVERED' && !loading && orders.length > 0) ||
+        (tabFilter === 'DELIVERED' && !loadingDelivered && deliveredOrders.length > 0)) &&
+      filteredOrders.length === 0 ? (
         <div className="text-center py-4 text-muted border rounded-3 bg-light">
           <div style={{ fontSize: '1.5rem', marginBottom: '6px' }}>🔍</div>
           <div className="small fw-semibold">Filtreye uygun sipariş bulunamadı</div>
@@ -324,6 +369,9 @@ export function ReadyOrdersPanel({
           const problems = openProblems(order)
           const remaining = remainingAmount(order)
           const isReady = order.status === 'READY'
+          const isDeliveredTab = order.status === 'DELIVERED'
+          const overdueNoShow =
+            isReady && Date.now() - new Date(order.targetDeliveryAt).getTime() >= 15 * 60_000
 
           return (
             <article
@@ -339,6 +387,9 @@ export function ReadyOrdersPanel({
                     <SourceBadge source={order.source} />
                     <OrderStatusBadge status={order.status} />
                     <PaymentStatusBadge status={order.paymentStatus} orderStatus={order.status} />
+                    {overdueNoShow ? (
+                      <span className="badge text-bg-warning text-dark">⏰ 15+ dk geçti</span>
+                    ) : null}
                   </div>
                   <div className="small muted mt-1">
                     {order.customerName ? (
@@ -435,8 +486,7 @@ export function ReadyOrdersPanel({
 
               {/* Hızlı Aksiyon Butonları */}
               <div className="order-actions pt-2 border-top mt-2">
-                {/* Ödeme Bekleniyorsa */}
-                {order.paymentStatus === 'WAITING' ? (
+                {!isDeliveredTab && order.paymentStatus === 'WAITING' ? (
                   <div className="d-flex flex-wrap gap-2 w-100 mb-2">
                     <button
                       type="button"
@@ -457,8 +507,7 @@ export function ReadyOrdersPanel({
                   </div>
                 ) : null}
 
-                {/* Teslime Hazır Sipariş için Dev Yeşil Buton */}
-                {canDeliver(order) ? (
+                {!isDeliveredTab && canDeliver(order) ? (
                   <button
                     type="button"
                     className="btn btn-success w-100 fw-bold py-2 mb-2 d-flex align-items-center justify-content-center gap-2"
@@ -473,22 +522,39 @@ export function ReadyOrdersPanel({
                   </button>
                 ) : null}
 
-                <div className="d-flex align-items-center justify-content-between w-100">
-                  {order.paymentStatus === 'PAID' && order.status !== 'READY' ? (
+                <div className="d-flex align-items-center justify-content-between gap-2 w-100">
+                  {isDeliveredTab ? (
+                    <span className="small text-body-secondary">
+                      Teslim: {order.deliveredAt ? formatDateTime(order.deliveredAt) : '—'}
+                    </span>
+                  ) : order.paymentStatus === 'PAID' && order.status !== 'READY' ? (
                     <span className="small text-warning-emphasis">⏳ Mutfak hazırlıyor...</span>
                   ) : order.paymentStatus === 'REFUND_PENDING' ? (
                     <span className="small text-danger">İade bekliyor.</span>
                   ) : <span />}
 
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-outline-secondary"
-                    disabled={busy}
-                    onClick={() => onShowReceipt(buildOrderReceipt(order, cashierName))}
-                    title="Satış fişini görüntüle veya yazdır"
-                  >
-                    🧾 Fiş
-                  </button>
+                  <div className="d-inline-flex gap-1">
+                    {!isDeliveredTab && overdueNoShow ? (
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-outline-danger"
+                        disabled={busy}
+                        onClick={() => setNoShowOrder(order)}
+                        title="Teslim alınmadı olarak kapat"
+                      >
+                        Teslim Alınmadı
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-outline-secondary"
+                      disabled={offline}
+                      onClick={() => onShowReceipt(buildOrderReceipt(order, cashierName))}
+                      title="Satış fişini görüntüle veya yazdır"
+                    >
+                      🧾 Fiş
+                    </button>
+                  </div>
                 </div>
               </div>
             </article>
@@ -552,6 +618,26 @@ export function ReadyOrdersPanel({
         onConfirm={() => void confirmDelivered()}
         onCancel={() => {
           if (!busy) setDeliverOrder(null)
+        }}
+      />
+      {/* Teslim Alınmadı Onay Modalı */}
+      <ConfirmDialog
+        open={noShowOrder !== null}
+        title="Teslim Alınmadı Olarak Kapat"
+        message={
+          noShowOrder ? (
+            <div>
+              <strong>#{noShowOrder.orderNumber}</strong> numaralı sipariş teslim alınmadı olarak kapatılacak ve
+              stoklar ürün kurallarına göre güncellenecek. Devam edilsin mi?
+            </div>
+          ) : null
+        }
+        confirmLabel="Teslim Alınmadı"
+        variant="danger"
+        busy={busy}
+        onConfirm={() => void confirmNoShow()}
+        onCancel={() => {
+          if (!busy) setNoShowOrder(null)
         }}
       />
     </section>
