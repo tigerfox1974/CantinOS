@@ -1,0 +1,122 @@
+# CantinOS — Geliştirme, Güncelleme ve İlerleme Planı
+
+**Referans Rapor:** [CANTINOS_SYSTEM_AUDIT.md](file:///c:/Users/user/CantinOS/CANTINOS_SYSTEM_AUDIT.md)  
+**Ürün Kararları:** [CANTINOS_PRODUCT_DECISIONS.md](file:///c:/Users/user/CantinOS/CANTINOS_PRODUCT_DECISIONS.md)  
+**Son Güncelleme:** 2026-12-04
+
+> Bu belge, sistem denetim raporunda tespit edilen eksikler ve iyileştirmeler doğrultusunda geliştirme sürecini yönetmek ve ilerlemeyi adım adım takip etmek için oluşturulmuştur. Her madde tamamlandıkça `[x]` olarak işaretlenir ve **İlerleme Günlüğü** bölümüne tarih/not eklenir.
+
+---
+
+## İlerleme Özeti
+
+| Aşama | Hedef | Toplam Görev | Tamamlanan | Durum |
+|---|---|---|---|---|
+| **Aşama 1** | Kritik Düzeltmeler & Güvenlik (Canlı Öncesi) | 9 | 0 | ⏳ Bekliyor |
+| **Aşama 2** | Operasyonel İyileştirmeler (Tablet POS, Hız & Kararlılık) | 9 | 0 | ⏳ Bekliyor |
+| **Aşama 3** | Yeni Özellikler & Katma Değer | 7 | 0 | ⏳ Bekliyor |
+
+---
+
+## Aşama 1 — Kritik Düzeltmeler & Güvenlik (Canlıya Çıkmadan Önce)
+
+Amaç: Canlı kullanımda veri tutarsızlığına, yanlış mutfak alarmına, güvenlik açığına veya modüller arası kopukluğa yol açacak acil sorunları çözmek.
+
+### 1.1 Veri Akışı ve Modül Tutarlılığı
+- [ ] **1.1.1 Kasa (`CASHIER`) sipariş görünürlüğü:** `0007_staff_order_rpcs.sql` içindeki `staff_orders` RPC'sini karar belgesine uygun olarak `NEW`, `PREPARING` ve `READY` aktif siparişlerini döndürecek şekilde güncelle (`ReadyOrdersPanel.tsx` sekmesiyle uyumlu).
+- [ ] **1.1.2 Demo motoru (`mock-rpc.ts`) durum & finans eşitlemesi:**
+  - `staff_create_cashier_order` başlangıç durumunu SQL ile aynı (`NEW`) yap.
+  - `staff_daily_summary` ve `staff_analytics_report` içinde iadeleri (`refunds`) gerçek veriden hesapla ve rol geçiş kontrollerini SQL ile hizala.
+- [ ] **1.1.3 Kategori ikonunun DB'de döndürülmesi:** `0008_staff_admin_rpcs.sql` içindeki `staff_categories_admin` çıktısına `'icon', c.icon` alanını ekle.
+- [ ] **1.1.4 Günlük Özet vs. Gün Sonu Kapanış finansal uyumu:** `0009_reports.sql` içinde `staff_daily_summary` ve `staff_close_cash_day` arasındaki peşin alınmış ama henüz `DELIVERED` olmamış sipariş farkını netleştir (raporda veya kapanış formunda açıkça ayrıştır).
+
+### 1.2 Mutfak Kritik Uyarıları ve Zamanlama
+- [ ] **1.2.1 İleri teslim saatli siparişlerde gecikme hesabı:** `src/features/kitchen/kitchen-utils.ts` içinde `orderElapsedMinutes` ve aciliyet (`attention`/`late`) hesabını `Hemen` siparişlerde `createdAt`, teneffüs/özel saat siparişlerinde `targetDeliveryAt` yakınlığına göre düzelt (sabah verilen öğle arası siparişi erken saatte kırmızı yanmasın).
+- [ ] **1.2.2 Mutfakta iptal/değişiklik bildirimi:** Yönetici `PREPARING` aşamasındaki bir siparişi iptal ettiğinde veya düzenlediğinde mutfak ekranında sesli/görsel *"İptal edildi / Güncellendi"* uyarı banner'ı göster (malzeme israfını önlemek için).
+- [ ] **1.2.3 Mutfak ses kilidi (Autoplay) uyarısı:** `useKitchenSound.ts` ve `KitchenPage.tsx` içinde `AudioContext` `suspended` durumundayken ekrana belirgin *"Sesli uyarıyı başlatmak için ekrana dokunun"* uyarısı ekle.
+
+### 1.3 Güvenlik Sertleştirme
+- [ ] **1.3.1 Online sipariş spam / rate-limit koruması:** `create_online_order` RPC'sine aynı telefon numarası için kısa süre/eşzamanlı aktif sipariş sınırı ekle (stok kilitleme DoS riskine karşı).
+- [ ] **1.3.2 Oturum, CORS ve CSP sertleştirme:**
+  - `staff_login` içine ardışık hatalı deneme koruması (geçici bekleme/kilit) ekle.
+  - `supabase/functions/upload-product-image/index.ts` içindeki `Access-Control-Allow-Origin` değerini izinli alan adına kısıtla (env üzerinden).
+  - `vercel.json` güvenlik başlıklarına uygun `Content-Security-Policy` ekle.
+
+**Aşama 1 Doğrulama Kriterleri:**
+- Kasa ekranında canlı modda `Hazırlanıyor` ve `Hazır` siparişler sorunsuz listelenir.
+- Sabah verilen öğle arası siparişi öğle saatine yaklaşmadan "Gecikiyor" uyarısı vermez.
+- Aynı telefonla art arda sahte online sipariş spam'i DB tarafından engellenir.
+- `npm run schema:build`, `npm run build` ve `npm test` hatasız geçer.
+
+---
+
+## Aşama 2 — Operasyonel İyileştirmeler (Tablet POS, Hız & Kararlılık)
+
+Amaç: Teneffüs yoğunluğunda hem **dokunmatik tablet POS** hem **PC/Laptop** kurulumlarında maksimum hız sağlamak, ağ/çevrimdışı dayanıklılığı artırmak ve müşteri akışını pürüzsüzleştirmek.
+
+### 2.1 Kasa (POS) — Tablet Öncelikli (Touch-First) Hızlandırma
+> **Tasarım İlkesi:** Kasa cihazı **dokunmatik tablet** olduğunda `F1`/`F2`/`Enter` klavye kısayolları tek başına işe yaramaz. Bu yüzden tüm temel hızlandırmalar **dokunmatik ekran** üzerinden tek dokunuşla çalışacak şekilde tasarlanır; klavye kısayolları yalnızca PC/Laptop kullanılan yerler için ikincil katman olarak eklenir.
+
+- [ ] **2.1.1 Tablet POS Tek Dokunuşla Ödeme (1-Tap Checkout):**
+  - Sepet doluysa ekranın alt sabit alanında büyük dokunmatik butonlar sun (`48px+` yükseklik):
+    - **`💵 Tam Nakit (Satışı Bitir)`** → Tek dokunuşta tam tutarla nakit satışı kapatır.
+    - **`💳 Kart (Satışı Bitir)`** → Tek dokunuşta kart satışını kapatır.
+    - **`💵 Nakit (Para Üstü Hesapla)`** → Para üstü verilecekse hızlı banknot pad'ini (`50`, `100`, `200`, `500`) açar.
+- [ ] **2.1.2 "Fişi Otomatik Aç" ayarı ve hızlı yazdırma:** Kasa üst çubuğuna aç/kapa anahtarı ekle; kapalıyken her satış/teslimatta modal açılıp ekranı kilitlemesin, bunun yerine köşede tek tık **"Son Fişi Yazdır"** kısayolu dursun.
+- [ ] **2.1.3 Sabit Bölünmüş Görünüm & Hızlı Ürün Şeridi:** Geniş tablet/monitörde Teslimat İstasyonu'nu sağda sabit tutabilme seçeneği ve en sık satılan 6–8 ürün için üstte hızlı erişim şeridi.
+- [ ] **2.1.4 PC/Laptop için opsiyonel klavye kısayolları:** Fiziksel klavye bağlı kasalarda isteğe bağlı `F1` (Tam Nakit), `F2` (Kart), `Enter` (Onayla), `Esc` (Temizle) kısayolları (dokunmatik tabletlerde gizli/engelsiz).
+
+### 2.2 Sipariş Akışı ve Müşteri Deneyimi
+- [ ] **2.2.1 Hazırlama gerektirmeyen ürünlerin otomatik `READY` olması:** `products.requires_prep` alanı ekle; yalnızca `requires_prep = false` olan ürünlerden oluşan siparişler mutfağa düşmeden doğrudan `READY` olarak açılsın (kasa/online dahil).
+- [ ] **2.2.2 Müşteri "Aktif Siparişlerim" & Tek Tık İptal (30 sn):**
+  - Sipariş sonrası gizli takip bağlantısını tarayıcı `localStorage`'ında (son 24 saat) sakla ve müşteri menüsünün üstünde *"Aktif Siparişiniz #1004 — Takip Et"* çubuğu göster.
+  - `NEW` durumundaki siparişi ilk 30 saniyede iptal etme (`public_cancel_order`) ve stokları geri ekleme akışını ekle.
+- [ ] **2.2.3 Müşteri menüsünde `quickModifiers` & Sunucu Saati:**
+  - `ProductCard` / `CartPanel` içinde ürünün `quickModifiers` seçeneklerini müşteriye tek tık hapları olarak sun.
+  - Özel teslim saati doğrulamasını istemci saati yerine sunucu `Asia/Nicosia` saatine hizala.
+- [ ] **2.2.4 Teslim Alınmayan (No-Show) Sipariş Kapatma & Kısmi Düzeltmede İade Durumu:**
+  - Hedef saatinden 15+ dk geçmiş `READY` siparişlerde uyarı göster ve Kasiyer/Yöneticiye *"Teslim Alınmadı"* kapatma aksiyonu (+ ürün kuralına göre stok geri ekleme) ver.
+  - `staff_adjust_order` sonrası `paidAmount > totalAmount` olursa `payment_status = 'REFUND_PENDING'` olarak işaretle.
+
+### 2.3 Gerçek Zamanlılık ve Ağ Dayanıklılığı
+- [ ] **2.3.1 Hibrit Supabase Realtime + Çevrimdışı (Offline) Koruması:**
+  - `usePolling` içine `navigator.onLine` dinleyicisi ve hata anında exponential backoff ekle; internet yokken personel işlem butonlarını kilitleyip *"Bağlantı yok"* uyarısı göster.
+  - `orders` ve `products` değişiklikleri için Supabase Realtime aboneliği ekle (bağlantı koparsa otomatik polling'e dön; Bekleme Ekranı dahil `NEW` siparişleri de opsiyonel "Sırada" sütununda göster).
+
+**Aşama 2 Doğrulama Kriterleri:**
+- Dokunmatik tablette (klavyesiz) tek bir sipariş 2 dokunuşta (`Ürün + Tam Nakit/Kart`) fiş modalı beklemeden tamamlanır.
+- Yalnız Su + Bisküvi siparişi mutfak ekranına düşmeden doğrudan `READY` olur.
+- İnternet kesildiğinde butonlar güvenli şekilde kilitlenir, bağlantı gelince veriler otomatik yenilenir.
+
+---
+
+## Aşama 3 — Yeni Özellikler & Katma Değer (Üst Seviye Sürüm)
+
+Amaç: Ürünü okul kantini ve veli/öğrenci ekosistemi için benzersiz kılan ileri özellikleri eklemek.
+
+- [ ] **3.1 Öğrenci / Müşteri Hesabı, Ön Ödemeli Bakiye & Veli Harcama Limiti:**
+  - `customer_accounts` ve değiştirilemez `wallet_ledger` tabloları.
+  - Müşteri numarası (`C-10001`), QR/barkod kartı, geçmiş siparişler, favoriler ve teslim sonrası puan kazanımı.
+  - Günlük/haftalık harcama limiti ve kasada kamera/USB barkod okuyucu ile tek okutma ödeme.
+- [ ] **3.2 Alerjen, İçerik ve Kalori Etiketleri:**
+  - Ürün kartlarında ve formda alerjen uyarıları (glüten, süt, fındık vb.) ve kalori bilgisi.
+- [ ] **3.3 Kombo / Fırsat Menüleri:**
+  - Örn. "Kaşarlı Tost + Ayran" kombo ürün tanımı ve sipariş anında her bileşenin stoğundan otomatik düşüm.
+- [ ] **3.4 Mutfak Toplu Üretim Sayacı (Batch Prep) & Dinamik Tahmini Hazırlık Süresi:**
+  - Mutfak üst bandında bekleyen toplam ürün özeti (`12× Kaşarlı Tost`, `5× Karışık Tost`).
+  - Geçmiş hazırlama sürelerine göre müşteriye gerçekçi sıra ve tahmini hazır olma zaman aralığı (`12:18–12:22`).
+- [ ] **3.5 Bekleme Ekranı (TV) İyileştirmeleri:**
+  - Yeni hazır siparişte opsiyonel sesli ding uyarısı, çoklu siparişte otomatik font/ızgara ölçekleme ve "Alınanlar (`NEW`)" göstergesi.
+- [ ] **3.6 PWA Kurulum Desteği:**
+  - `vite-plugin-pwa` ile Müşteri, Kasa, Mutfak ve Yönetim ekranlarının telefon/tabletlere uygulama olarak kurulabilmesi.
+- [ ] **3.7 Gelişmiş İşletme Analitiği:**
+  - Teneffüs yoğunluk ısı haritası, zayi/ikram maliyet raporu ve kritik stoklara göre otomatik tedarik/satın alma listesi (Excel dışa aktarım dahil).
+
+---
+
+## İlerleme Günlüğü
+
+| Tarih | Aşama / Madde | Yapılan İşlem | Doğrulama |
+|---|---|---|---|
+| 2026-12-04 | Başlangıç | Sistem denetimi tamamlandı ([CANTINOS_SYSTEM_AUDIT.md](file:///c:/Users/user/CantinOS/CANTINOS_SYSTEM_AUDIT.md)) ve 3 aşamalı geliştirme planı oluşturuldu. | Salt okunur inceleme tamamlandı |
+| 2026-11-30 | Altyapı (Ön Çalışma) | Ürün bazlı stok takibi, uyarı limiti (`Son X adet`), otomatik `Tükendi`, `stock_movements` günlüğü ve 3 iade kuralı eklendi (`0012_stock_management.sql`). | `schema:build`, `npm run build`, `vitest run` (29/29 test) |
