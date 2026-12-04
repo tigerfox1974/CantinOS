@@ -111,6 +111,65 @@ export function normalizeThresholds(raw: {
   return { warningMinutes, lateMinutes }
 }
 
+export interface BatchPrepItem {
+  productId: string
+  productName: string
+  totalQuantity: number
+  preparingQuantity: number
+  newQuantity: number
+}
+
+/**
+ * Mutfakta bekleyen (`NEW` ve `PREPARING`) siparişlerdeki ürünleri toplu üretim
+ * sayacı olarak birleştirir; örn. `12× Kaşarlı Tost (5 hazırlanıyor · 7 yeni)`.
+ */
+export function summarizeBatchPrep(orders: StaffOrder[]): BatchPrepItem[] {
+  const map = new Map<string, BatchPrepItem>()
+  for (const order of orders) {
+    if (order.status !== 'NEW' && order.status !== 'PREPARING') continue
+    for (const item of order.items) {
+      const existing = map.get(item.productId)
+      const prepAdd = order.status === 'PREPARING' ? item.quantity : 0
+      const newAdd = order.status === 'NEW' ? item.quantity : 0
+      if (existing) {
+        existing.totalQuantity += item.quantity
+        existing.preparingQuantity += prepAdd
+        existing.newQuantity += newAdd
+      } else {
+        map.set(item.productId, {
+          productId: item.productId,
+          productName: item.productName,
+          totalQuantity: item.quantity,
+          preparingQuantity: prepAdd,
+          newQuantity: newAdd,
+        })
+      }
+    }
+  }
+  return Array.from(map.values()).sort(
+    (a, b) => b.totalQuantity - a.totalQuantity || a.productName.localeCompare(b.productName, 'tr-TR'),
+  )
+}
+
+/**
+ * Geçmiş ortalama hazırlama süresi ve aktif mutfak kuyruğuna göre
+ * gerçekçi tahmini hazırlık aralığı (dakika) hesaplar.
+ */
+export function estimateKitchenWaitRange(
+  orders: StaffOrder[],
+  averagePrepMinutes?: number | null,
+): { minMinutes: number; maxMinutes: number; activeQueueCount: number } {
+  const activeQueueCount = orders.filter((o) => o.status === 'NEW' || o.status === 'PREPARING').length
+  const baseMinutes =
+    typeof averagePrepMinutes === 'number' && Number.isFinite(averagePrepMinutes)
+      ? Math.min(12, Math.max(2, Math.round(averagePrepMinutes)))
+      : 4
+  const queuePenalty = activeQueueCount > 0 ? Math.floor((activeQueueCount - 1) / 3) * 2 : 0
+  const minMinutes = Math.max(2, baseMinutes + queuePenalty)
+  const maxMinutes = minMinutes + Math.max(3, Math.round(baseMinutes * 0.5))
+  return { minMinutes, maxMinutes, activeQueueCount }
+}
+
 export function readSoundPreference(): boolean {
   try {
     return localStorage.getItem(KITCHEN_SOUND_STORAGE_KEY) === 'on'

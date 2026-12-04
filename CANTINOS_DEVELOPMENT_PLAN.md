@@ -14,7 +14,7 @@
 |---|---|---|---|---|
 | **Aşama 1** | Kritik Düzeltmeler & Güvenlik (Canlı Öncesi) | 9 | 9 | ✅ Tamamlandı |
 | **Aşama 2** | Operasyonel İyileştirmeler (Tablet POS, Hız & Kararlılık) | 10 | 10 | ✅ Tamamlandı |
-| **Aşama 3** | Yeni Özellikler & Katma Değer | 7 | 0 | ⏳ Bekliyor |
+| **Aşama 3** | Yeni Özellikler & Katma Değer | 7 | 4 | 🔄 Devam Ediyor |
 
 ---
 
@@ -103,14 +103,14 @@ Amaç: Ürünü okul kantini ve veli/öğrenci ekosistemi için benzersiz kılan
   - Ürün kartlarında ve formda alerjen uyarıları (glüten, süt, fındık vb.) ve kalori bilgisi.
 - [ ] **3.3 Kombo / Fırsat Menüleri:**
   - Örn. "Kaşarlı Tost + Ayran" kombo ürün tanımı ve sipariş anında her bileşenin stoğundan otomatik düşüm.
-- [ ] **3.4 Mutfak Toplu Üretim Sayacı (Batch Prep) & Dinamik Tahmini Hazırlık Süresi:**
+- [x] **3.4 Mutfak Toplu Üretim Sayacı (Batch Prep) & Dinamik Tahmini Hazırlık Süresi:**
   - Mutfak üst bandında bekleyen toplam ürün özeti (`12× Kaşarlı Tost`, `5× Karışık Tost`).
   - Geçmiş hazırlama sürelerine göre müşteriye gerçekçi sıra ve tahmini hazır olma zaman aralığı (`12:18–12:22`).
-- [ ] **3.5 Bekleme Ekranı (TV) İyileştirmeleri:**
+- [x] **3.5 Bekleme Ekranı (TV) İyileştirmeleri:**
   - Yeni hazır siparişte opsiyonel sesli ding uyarısı, çoklu siparişte otomatik font/ızgara ölçekleme ve "Alınanlar (`NEW`)" göstergesi.
-- [ ] **3.6 PWA Kurulum Desteği:**
+- [x] **3.6 PWA Kurulum Desteği:**
   - `vite-plugin-pwa` ile Müşteri, Kasa, Mutfak ve Yönetim ekranlarının telefon/tabletlere uygulama olarak kurulabilmesi.
-- [ ] **3.7 Gelişmiş İşletme Analitiği:**
+- [x] **3.7 Gelişmiş İşletme Analitiği:**
   - Teneffüs yoğunluk ısı haritası, zayi/ikram maliyet raporu ve kritik stoklara göre otomatik tedarik/satın alma listesi (Excel dışa aktarım dahil).
 
 ---
@@ -122,4 +122,5 @@ Amaç: Ürünü okul kantini ve veli/öğrenci ekosistemi için benzersiz kılan
 | 2026-12-04 | Başlangıç | Sistem denetimi tamamlandı ([CANTINOS_SYSTEM_AUDIT.md](file:///c:/Users/user/CantinOS/CANTINOS_SYSTEM_AUDIT.md)) ve 3 aşamalı geliştirme planı oluşturuldu. | Salt okunur inceleme tamamlandı |
 | 2026-12-04 | Aşama 1 (1.1–1.3) | Kasa `NEW`/`PREPARING` görünürlüğü, demo-SQL eşitlemesi, kategori ikonu, özet/kapanış ayrımı, mutfak slot zamanlama & iptal/ses uyarıları, online spam & login kilidi, Edge Function CORS ve Vercel CSP eklendi (`0013_stage1_fixes.sql`). | `schema:build`, `npm run build`, `vitest run` doğrulandı |
 | 2026-12-04 | Aşama 2 (2.1–2.3) | Tablet POS 1-dokunuş ödeme, Oto Fiş & Son Fiş kısayolu, sabit teslime hazır paneli, hızlı ürün şeridi, F1/F2/Esc kısayolları, kasa salt-okunur `DELIVERED_TODAY`, `requires_prep` otomatik `READY`, müşteri 30 sn iptali & son siparişler çubuğu, `quickModifiers`, no-show kapatma ve hibrit Realtime + offline/backoff koruması eklendi (`0014_stage2_operational.sql`). | `schema:build` (14 migration), `npm run build`, `vitest run` (32/32 test) doğrulandı |
+| 2026-12-04 | Aşama 3 (3.4–3.7) | Mutfak toplu üretim sayacı (`summarizeBatchPrep`) & dinamik tahmini hazırlık süresi/sıra konumu, bekleme TV ekranı ding sesi & otomatik ölçekleme, `vite-plugin-pwa` kurulumu (`manifest` + ikonlar + `InstallAppButton`), teneffüs ısı haritası, zayi/ikram maliyet raporu ve otomatik tedarik/satın alma Excel dışa aktarımı eklendi (`0015_stage3_ops.sql`). | `schema:build` (15 migration), `npm run build` (PWA SW), `vitest run` (36/36 test) doğrulandı |
 | 2026-11-30 | Altyapı (Ön Çalışma) | Ürün bazlı stok takibi, uyarı limiti (`Son X adet`), otomatik `Tükendi`, `stock_movements` günlüğü ve 3 iade kuralı eklendi (`0012_stock_management.sql`). | `schema:build`, `npm run build`, `vitest run` (29/29 test) |

@@ -12,11 +12,13 @@ import { ProblemModal } from './ProblemModal'
 import { useKitchenSound } from './useKitchenSound'
 import {
   DEFAULT_THRESHOLDS,
+  estimateKitchenWaitRange,
   groupKitchenOrders,
   normalizeThresholds,
   orderElapsedMinutes,
   orderRemainingToTargetMinutes,
   orderUrgencyForOrder,
+  summarizeBatchPrep,
   type KitchenColumns,
   type KitchenThresholds,
 } from './kitchen-utils'
@@ -89,6 +91,8 @@ export function KitchenPage() {
     [data],
   )
   const columns = useMemo(() => groupKitchenOrders(orders), [orders])
+  const batchItems = useMemo(() => summarizeBatchPrep(orders), [orders])
+  const waitRange = useMemo(() => estimateKitchenWaitRange(orders), [orders])
 
   const seenNewNumbersRef = useRef<Set<number> | null>(null)
   const prevSnapshotRef = useRef<Map<string, { status: StaffOrder['status']; sig: string }> | null>(null)
@@ -234,7 +238,7 @@ export function KitchenPage() {
     <div>
       <PageHeader
         title="Mutfak Ekranı"
-        subtitle={`${orders.length} aktif sipariş`}
+        subtitle={`${orders.length} aktif sipariş · Tahmini bekleme ${waitRange.minMinutes}–${waitRange.maxMinutes} dk`}
         actions={
           <>
             <span className="live-indicator">
@@ -315,7 +319,39 @@ export function KitchenPage() {
       {loading && !data ? (
         <LoadingBlock label="Siparişler yükleniyor…" />
       ) : (
-        <div className="kitchen-board">
+        <>
+          {batchItems.length > 0 ? (
+            <section
+              className="surface-card p-3 mb-3"
+              aria-label="Toplu üretim özeti"
+            >
+              <div className="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
+                <div className="fw-semibold small text-uppercase text-body-secondary">
+                  🔥 Toplu Üretim Sayacı (Bekleyen Toplam)
+                </div>
+                <span className="small text-body-secondary text-tabular">
+                  {batchItems.reduce((sum, item) => sum + item.totalQuantity, 0)} kalem ürün sırada
+                </span>
+              </div>
+              <div className="d-flex flex-wrap gap-2">
+                {batchItems.map((item) => (
+                  <div
+                    key={item.productId}
+                    className="badge rounded-pill text-bg-light border text-dark px-3 py-2 d-inline-flex align-items-center gap-2"
+                    style={{ fontSize: '0.85rem' }}
+                  >
+                    <span className="fw-bold text-primary text-tabular">{item.totalQuantity}×</span>
+                    <span className="fw-semibold">{item.productName}</span>
+                    <span className="text-body-secondary fw-normal text-tabular">
+                      ({item.preparingQuantity} hazırlanıyor · {item.newQuantity} yeni)
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </section>
+          ) : null}
+
+          <div className="kitchen-board">
           {COLUMN_META.map((meta) => {
             const list = columns[meta.key]
             return (
@@ -348,7 +384,8 @@ export function KitchenPage() {
               </section>
             )
           })}
-        </div>
+          </div>
+        </>
       )}
 
       <ConfirmDialog

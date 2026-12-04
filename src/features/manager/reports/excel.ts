@@ -1,5 +1,6 @@
 import * as XLSX from 'xlsx-js-style'
 import { businessDate, formatDate, formatDateTime } from '../../../lib/format'
+import { STOCK_MOVEMENT_LABELS, type ProcurementSuggestion } from '../../../lib/stock'
 import type {
   AnalyticsReport,
   OrderSource,
@@ -281,6 +282,7 @@ function formatHour(hour: number): string {
 export function exportAnalyticsToExcel(
   report: AnalyticsReport,
   meta: { from: string; to: string; title?: string },
+  procurementSuggestions: ProcurementSuggestion[] = [],
 ): void {
   const summary = report.paymentSummary
   const reportTitle = meta.title?.trim() || 'Satış ve Kasa Özeti'
@@ -549,13 +551,68 @@ export function exportAnalyticsToExcel(
     ['A1:J1'],
   )
 
+  const wasteSummary = report.wasteTreatSummary
+  const wasteSheet = buildSheet(
+    [
+      titleRow('Zayi, İkram & Personel Tüketimi Maliyeti', 5),
+      [],
+      headerRow(['İşlem Türü', 'Ürün', 'Adet', 'Birim Fiyat', 'Tahmini Maliyet']),
+      ...(!wasteSummary || wasteSummary.items.length === 0
+        ? [emptyRow('Bu dönemde zayi, ikram veya personel tüketimi kaydı bulunmuyor.', 5)]
+        : [
+            ...wasteSummary.items.map((item) => [
+              textCell(STOCK_MOVEMENT_LABELS[item.movementType]),
+              textCell(item.productName),
+              numberCell(item.quantity),
+              moneyCell(item.unitPrice),
+              moneyCell(item.estimatedCost),
+            ]),
+            [
+              totalText('TOPLAM'),
+              blankTotal(),
+              totalNumber(
+                wasteSummary.wasteQuantity + wasteSummary.treatQuantity + wasteSummary.staffQuantity,
+              ),
+              blankTotal(),
+              totalMoney(wasteSummary.totalCost),
+            ],
+          ]),
+    ],
+    [22, 30, 12, 16, 18],
+    ['A1:E1'],
+  )
+
+  const heatmap = report.breakHeatmap ?? []
+  const heatmapSheet = buildSheet(
+    [
+      titleRow('Teneffüs / Gün-Saat Yoğunluk Isı Haritası', 4),
+      [],
+      headerRow(['Gün', 'Saat', 'Sipariş', 'Ciro']),
+      ...(heatmap.length === 0
+        ? [emptyRow('Isı haritası verisi bulunmuyor.', 4)]
+        : heatmap.map((cell) => [
+            textCell(cell.dayLabel),
+            textCell(formatHour(cell.hour), centerStyle),
+            numberCell(cell.orders),
+            moneyCell(cell.revenue),
+          ])),
+    ],
+    [12, 12, 12, 16],
+    ['A1:D1'],
+  )
+
+  const procurementSheet = buildProcurementSheet(procurementSuggestions)
+
   const workbook = XLSX.utils.book_new()
   XLSX.utils.book_append_sheet(workbook, summarySheet, 'Özet')
   XLSX.utils.book_append_sheet(workbook, productsSheet, 'Ürünler')
   XLSX.utils.book_append_sheet(workbook, categoriesSheet, 'Kategoriler')
   XLSX.utils.book_append_sheet(workbook, hourlySheet, 'Saatlik')
+  XLSX.utils.book_append_sheet(workbook, heatmapSheet, 'Isı Haritası')
   XLSX.utils.book_append_sheet(workbook, dailySheet, 'Günlük Ciro')
   XLSX.utils.book_append_sheet(workbook, monthlySheet, 'Aylık Ciro')
+  XLSX.utils.book_append_sheet(workbook, wasteSheet, 'Zayi & İkram')
+  XLSX.utils.book_append_sheet(workbook, procurementSheet, 'Tedarik Listesi')
   XLSX.utils.book_append_sheet(workbook, ordersSheet, 'Siparişler')
   XLSX.utils.book_append_sheet(workbook, cashSheet, 'Kasa Kapanışı')
 
@@ -568,4 +625,52 @@ export function exportAnalyticsToExcel(
   }
 
   XLSX.writeFile(workbook, `cantinos-rapor-${businessDate()}.xlsx`)
+}
+
+function buildProcurementSheet(suggestions: ProcurementSuggestion[]): XLSX.WorkSheet {
+  const totalOrderQty = suggestions.reduce((sum, item) => sum + item.suggestedOrderQty, 0)
+  return buildSheet(
+    [
+      titleRow('Kritik Stok — Otomatik Satın Alma / Tedarik Listesi', 6),
+      [],
+      headerRow(['Ürün', 'Kategori', 'Durum', 'Mevcut Stok', 'Kritik Eşik', 'Önerilen Sipariş']),
+      ...(suggestions.length === 0
+        ? [emptyRow('Kritik stok seviyesinin altında ürün bulunmuyor.', 6)]
+        : [
+            ...suggestions.map((item) => [
+              textCell(item.productName),
+              textCell(item.categoryName),
+              textCell(item.isOutOfStock ? 'Tükendi' : 'Kritik', centerStyle),
+              numberCell(item.currentStock),
+              numberCell(item.lowStockThreshold),
+              numberCell(item.suggestedOrderQty),
+            ]),
+            [
+              totalText('TOPLAM'),
+              blankTotal(),
+              totalNumber(suggestions.length),
+              blankTotal(),
+              blankTotal(),
+              totalNumber(totalOrderQty),
+            ],
+          ]),
+    ],
+    [28, 20, 12, 14, 14, 18],
+    ['A1:F1'],
+  )
+}
+
+/**
+ * Yalnızca kritik stok / tedarik önerisi listesini ayrı bir .xlsx dosyası olarak indirir.
+ */
+export function exportProcurementToExcel(suggestions: ProcurementSuggestion[]): void {
+  const workbook = XLSX.utils.book_new()
+  XLSX.utils.book_append_sheet(workbook, buildProcurementSheet(suggestions), 'Tedarik Listesi')
+  workbook.Props = {
+    Title: 'CantinOS Tedarik / Satın Alma Listesi',
+    Author: 'CantinOS',
+    Company: 'CantinOS',
+    CreatedDate: new Date(),
+  }
+  XLSX.writeFile(workbook, `cantinos-tedarik-${businessDate()}.xlsx`)
 }

@@ -707,6 +707,48 @@ a {
   justify-content: center;
 }
 
+/* Çoklu siparişte otomatik kompakt ve yoğun TV ölçekleme */
+.waiting-screen.is-compact .waiting-numbers {
+  grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+  gap: 10px;
+}
+
+.waiting-screen.is-compact .waiting-number {
+  padding: 12px 8px;
+  border-radius: 14px;
+  font-size: clamp(1.5rem, 2.7vw, 2.3rem);
+}
+
+.waiting-screen.is-compact .waiting-column-title {
+  font-size: clamp(1.35rem, 2.2vw, 1.85rem);
+  margin-bottom: 14px;
+}
+
+.waiting-screen.is-dense {
+  padding: 20px clamp(12px, 3vw, 40px);
+}
+
+.waiting-screen.is-dense .waiting-header {
+  margin-bottom: 14px;
+}
+
+.waiting-screen.is-dense .waiting-numbers {
+  grid-template-columns: repeat(auto-fill, minmax(90px, 1fr));
+  gap: 8px;
+}
+
+.waiting-screen.is-dense .waiting-number {
+  padding: 8px 6px;
+  border-radius: 12px;
+  font-size: clamp(1.15rem, 2vw, 1.65rem);
+}
+
+.waiting-screen.is-dense .waiting-column-title {
+  font-size: clamp(1.1rem, 1.8vw, 1.5rem);
+  padding: 8px 12px;
+  margin-bottom: 10px;
+}
+
 /* Transitions.dev — Spinning counter */
 :root {
   --reel-step-dur: 155ms;

@@ -441,6 +441,41 @@ begin
     end if;
   end;
 
+  ------------------------------------------------------------------
+  -- 14) Aşama 3: tahmini hazırlık süresi, sıra konumu, ısı haritası
+  --     ve zayi/ikram maliyet raporu
+  ------------------------------------------------------------------
+  declare
+    v_eta_menu jsonb;
+    v_eta_order jsonb;
+    v_eta_track jsonb;
+    v_stage3_rep jsonb;
+  begin
+    v_eta_menu := public.get_public_menu();
+    if (v_eta_menu ->> 'estimatedWaitMinMinutes')::int < 2 then
+      raise exception 'KABUL BAŞARISIZ: get_public_menu tahmini bekleme süresi döndürmedi.';
+    end if;
+
+    v_eta_order := public.create_online_order(
+      'ETA Öğrenci', '0555 666 7788', jsonb_build_object('type', 'NOW'), null,
+      jsonb_build_array(jsonb_build_object('productId', v_p1, 'quantity', 1))
+    );
+    v_eta_track := public.track_order((v_eta_order ->> 'orderNumber')::bigint, v_eta_order ->> 'trackingToken');
+    if (v_eta_track #>> '{order,queuePosition}')::int < 1
+       or (v_eta_track #>> '{order,estimatedReadyStartAt}') is null then
+      raise exception 'KABUL BAŞARISIZ: track_order sıra konumu veya tahmini hazır zamanı döndürmedi.';
+    end if;
+
+    v_stage3_rep := public.staff_analytics_report(
+      v_manager,
+      jsonb_build_object('from', private.today_local(), 'to', private.today_local())
+    );
+    if jsonb_array_length(v_stage3_rep -> 'breakHeatmap') = 0
+       or (v_stage3_rep -> 'wasteTreatSummary') is null then
+      raise exception 'KABUL BAŞARISIZ: staff_analytics_report ısı haritası veya zayi özetini döndürmedi.';
+    end if;
+  end;
+
   raise notice 'TÜM SQL KABUL SENARYOLARI GEÇTİ.';
 end $$;
 

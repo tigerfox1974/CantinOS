@@ -309,4 +309,42 @@ describe('yerel mock rpc motoru', () => {
       /hazırlanmaya başlandığı|iptal edilemez/i,
     )
   })
+
+  it('Aşama 3: tahmini hazırlık süresi, sıra konumu, ısı haritası ve zayi/ikram maliyet raporu', async () => {
+    const manager = await staffAuthApi.login('yonetici@cantinos.demo', 'Yonetici123!')
+    const menu = await publicApi.getMenu()
+    expect(typeof menu.estimatedWaitMinMinutes).toBe('number')
+    expect(typeof menu.estimatedWaitMaxMinutes).toBe('number')
+
+    const allProducts = menu.categories.flatMap((c) => c.products)
+    const tost = allProducts.find((p) => p.name === 'Karışık Tost')!
+    const trackedProd = allProducts.find((p) => p.trackStock && (p.stockQuantity ?? 0) >= 2)!
+
+    const created = await publicApi.createOnlineOrder({
+      customerName: 'Sıra Takip',
+      customerPhone: '0555 900 1122',
+      delivery: { type: 'NOW' },
+      items: [{ productId: tost.id, quantity: 1 }],
+    })
+    const tracked = await publicApi.trackOrder(created.orderNumber, created.trackingToken)
+    expect(tracked?.order?.queuePosition).toBeGreaterThanOrEqual(1)
+    expect(tracked?.order?.estimatedMinMinutes).toBeGreaterThanOrEqual(2)
+    expect(tracked?.order?.estimatedReadyStartAt).toBeTruthy()
+    expect(tracked?.order?.estimatedReadyEndAt).toBeTruthy()
+
+    // Zayi kaydı girilince analytics.wasteTreatSummary maliyeti yansıtır
+    await staffStockApi.adjust(manager.token, trackedProd.id, 'WASTE', -2, 'Hasarlı ürün')
+    const today = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Nicosia',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date())
+
+    const report = await staffAdminApi.analytics(manager.token, { from: today, to: today })
+    expect(Array.isArray(report.breakHeatmap)).toBe(true)
+    expect(report.breakHeatmap?.length).toBeGreaterThan(0)
+    expect(report.wasteTreatSummary?.wasteQuantity).toBeGreaterThanOrEqual(2)
+    expect(report.wasteTreatSummary?.wasteCost).toBeCloseTo(trackedProd.price * 2, 1)
+  })
 })

@@ -5,7 +5,7 @@ import { staffAdminApi, staffStockApi } from '../../../lib/api'
 import { toUserMessage } from '../../../lib/errors'
 import { businessDate, formatDate, formatDateTime, formatMoney } from '../../../lib/format'
 import { usePolling } from '../../../lib/polling'
-import { getLowStockCount, STOCK_MOVEMENT_LABELS } from '../../../lib/stock'
+import { buildProcurementList, STOCK_MOVEMENT_LABELS } from '../../../lib/stock'
 import type {
   AdminCategory,
   AnalyticsFilters,
@@ -15,7 +15,7 @@ import type {
   StockMovement,
   StockProductSummary,
 } from '../../../types/domain'
-import { exportAnalyticsToExcel } from './excel'
+import { exportAnalyticsToExcel, exportProcurementToExcel } from './excel'
 
 type RangeMode = 'today' | 'week' | 'month' | 'year' | 'custom'
 type SourceFilter = '' | OrderSource
@@ -212,7 +212,8 @@ export function ReportsTab({ token }: { token: string }) {
       report.dailyRevenue.length > 0 ||
       report.cashClosings.length > 0 ||
       report.paymentSummary.collections > 0 ||
-      report.paymentSummary.revenue > 0
+      report.paymentSummary.revenue > 0 ||
+      (report.wasteTreatSummary?.items.length ?? 0) > 0
     : false
 
   const updateDraft = (patch: Partial<FilterDraft>) => {
@@ -251,15 +252,57 @@ export function ReportsTab({ token }: { token: string }) {
     setApplied({ from: today, to: today })
   }
 
+  const procurementList = useMemo(
+    () => buildProcurementList(stockProductsPoll.data ?? []),
+    [stockProductsPoll.data],
+  )
+
+  const heatmapHours = useMemo(() => Array.from({ length: 12 }, (_, idx) => idx + 7), [])
+  const heatmapDays = useMemo(
+    () => [
+      { dow: 1, label: 'Pzt' },
+      { dow: 2, label: 'Sal' },
+      { dow: 3, label: 'Çar' },
+      { dow: 4, label: 'Per' },
+      { dow: 5, label: 'Cum' },
+    ],
+    [],
+  )
+  const heatmapLookup = useMemo(() => {
+    const map = new Map<string, { orders: number; revenue: number }>()
+    for (const cell of report?.breakHeatmap ?? []) {
+      map.set(`${cell.dayOfWeek}-${cell.hour}`, { orders: cell.orders, revenue: cell.revenue })
+    }
+    return map
+  }, [report])
+  const heatmapMaxOrders = useMemo(
+    () =>
+      (report?.breakHeatmap ?? []).reduce((max, cell) => Math.max(max, cell.orders), 0),
+    [report],
+  )
+
   const handleExport = () => {
     if (!report) return
     setExportError(null)
     try {
-      exportAnalyticsToExcel(report, {
-        from: applied.from,
-        to: applied.to,
-        title: 'Satış ve Kasa Raporu',
-      })
+      exportAnalyticsToExcel(
+        report,
+        {
+          from: applied.from,
+          to: applied.to,
+          title: 'Satış ve Kasa Raporu',
+        },
+        procurementList,
+      )
+    } catch (cause) {
+      setExportError(toUserMessage(cause))
+    }
+  }
+
+  const handleExportProcurement = () => {
+    setExportError(null)
+    try {
+      exportProcurementToExcel(procurementList)
     } catch (cause) {
       setExportError(toUserMessage(cause))
     }
@@ -661,6 +704,134 @@ export function ReportsTab({ token }: { token: string }) {
                 </div>
               </div>
 
+              <div className="surface-card p-3 p-lg-4 mb-4">
+                <div className="d-flex flex-wrap justify-content-between align-items-baseline gap-2 mb-3">
+                  <h2 className="h5 mb-0">🔥 Teneffüs / Gün-Saat Yoğunluk Isı Haritası</h2>
+                  <span className="small muted">Hafta içi 07:00–18:00 sipariş yoğunluğu</span>
+                </div>
+                <div className="table-responsive">
+                  <table className="table table-sm table-bordered text-center align-middle mb-0 small">
+                    <thead>
+                      <tr>
+                        <th scope="col" className="text-start">Gün</th>
+                        {heatmapHours.map((h) => (
+                          <th key={h} scope="col" className="text-tabular fw-semibold">
+                            {String(h).padStart(2, '0')}
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {heatmapDays.map((day) => (
+                        <tr key={day.dow}>
+                          <th scope="row" className="text-start fw-semibold">
+                            {day.label}
+                          </th>
+                          {heatmapHours.map((h) => {
+                            const cell = heatmapLookup.get(`${day.dow}-${h}`) ?? { orders: 0, revenue: 0 }
+                            const ratio = heatmapMaxOrders > 0 ? cell.orders / heatmapMaxOrders : 0
+                            const bg =
+                              cell.orders === 0
+                                ? 'transparent'
+                                : ratio >= 0.75
+                                  ? 'rgba(220, 53, 69, 0.28)'
+                                  : ratio >= 0.4
+                                    ? 'rgba(255, 193, 7, 0.34)'
+                                    : 'rgba(47, 164, 217, 0.2)'
+                            return (
+                              <td
+                                key={h}
+                                className="text-tabular fw-semibold"
+                                style={{ backgroundColor: bg }}
+                                title={`${day.label} ${String(h).padStart(2, '0')}:00 · ${cell.orders} sipariş · ${formatMoney(cell.revenue)}`}
+                              >
+                                {cell.orders > 0 ? cell.orders : '·'}
+                              </td>
+                            )
+                          })}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              {report.wasteTreatSummary ? (
+                <div className="surface-card p-3 p-lg-4 mb-4">
+                  <div className="d-flex flex-wrap justify-content-between align-items-baseline gap-2 mb-3">
+                    <div>
+                      <h2 className="h5 mb-0">📉 Zayi, İkram ve Personel Tüketimi Maliyeti</h2>
+                      <div className="small text-body-secondary">
+                        Seçilen dönemdeki stok çıkışlarının satış fiyatına göre tahmini maliyeti.
+                      </div>
+                    </div>
+                    <span className="badge text-bg-danger fs-6 text-tabular">
+                      Toplam: {formatMoney(report.wasteTreatSummary.totalCost)}
+                    </span>
+                  </div>
+
+                  <div className="row g-2 mb-3 small">
+                    <div className="col-12 col-md-4">
+                      <div className="border rounded-3 p-2 px-3 bg-light d-flex justify-content-between">
+                        <span>Zayi / Bozulma ({report.wasteTreatSummary.wasteQuantity} adet)</span>
+                        <strong className="text-tabular text-danger">
+                          {formatMoney(report.wasteTreatSummary.wasteCost)}
+                        </strong>
+                      </div>
+                    </div>
+                    <div className="col-12 col-md-4">
+                      <div className="border rounded-3 p-2 px-3 bg-light d-flex justify-content-between">
+                        <span>İkram ({report.wasteTreatSummary.treatQuantity} adet)</span>
+                        <strong className="text-tabular">
+                          {formatMoney(report.wasteTreatSummary.treatCost)}
+                        </strong>
+                      </div>
+                    </div>
+                    <div className="col-12 col-md-4">
+                      <div className="border rounded-3 p-2 px-3 bg-light d-flex justify-content-between">
+                        <span>Personel Tüketimi ({report.wasteTreatSummary.staffQuantity} adet)</span>
+                        <strong className="text-tabular">
+                          {formatMoney(report.wasteTreatSummary.staffCost)}
+                        </strong>
+                      </div>
+                    </div>
+                  </div>
+
+                  {report.wasteTreatSummary.items.length === 0 ? (
+                    <p className="small text-body-secondary mb-0">
+                      Seçilen dönemde zayi, ikram veya personel tüketimi kaydı yok.
+                    </p>
+                  ) : (
+                    <div className="table-responsive">
+                      <table className="table table-sm table-hover align-middle table-compact mb-0 small">
+                        <thead>
+                          <tr>
+                            <th scope="col">Tür</th>
+                            <th scope="col">Ürün</th>
+                            <th scope="col" className="text-end">Adet</th>
+                            <th scope="col" className="text-end">Birim Fiyat</th>
+                            <th scope="col" className="text-end">Tahmini Tutar</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {report.wasteTreatSummary.items.map((item) => (
+                            <tr key={`${item.movementType}-${item.productId}`}>
+                              <td>{STOCK_MOVEMENT_LABELS[item.movementType]}</td>
+                              <td className="fw-semibold">{item.productName}</td>
+                              <td className="text-end text-tabular">{item.quantity}</td>
+                              <td className="text-end text-tabular">{formatMoney(item.unitPrice)}</td>
+                              <td className="text-end text-tabular fw-semibold text-danger">
+                                {formatMoney(item.estimatedCost)}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              ) : null}
+
               <div className="row g-4 mb-4">
                 <div className="col-12 col-xl-6">
                   <div className="surface-card p-3 p-lg-4 h-100">
@@ -883,34 +1054,58 @@ export function ReportsTab({ token }: { token: string }) {
         ) : (
           <div className="row g-3">
             <div className="col-12 col-lg-5">
-              <h3 className="h6">Tükenen ve Kritik Ürünler</h3>
+              <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+                <h3 className="h6 mb-0">🛒 Kritik Stok &amp; Satın Alma Önerisi</h3>
+                {procurementList.length > 0 ? (
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-outline-success"
+                    onClick={handleExportProcurement}
+                  >
+                    📥 Satın Alma Listesi (.xlsx)
+                  </button>
+                ) : null}
+              </div>
               {(() => {
-                const tracked = (stockProductsPoll.data ?? []).filter((p) => p.trackStock)
-                const alerts = tracked.filter((p) => p.stockQuantity <= 0 || getLowStockCount(p) !== null)
-                if (alerts.length === 0) {
+                if (procurementList.length === 0) {
                   return <p className="small text-success mb-0">Tüm takipli ürünlerin stoğu yeterli.</p>
                 }
                 return (
-                  <ul className="list-group list-group-flush small">
-                    {alerts.map((p) => (
-                      <li
-                        key={p.id}
-                        className="list-group-item px-0 d-flex justify-content-between align-items-center"
-                      >
-                        <span>
-                          <strong>{p.name}</strong>{' '}
-                          <span className="text-body-secondary">({p.categoryName})</span>
-                        </span>
-                        {p.stockQuantity <= 0 ? (
-                          <span className="badge text-bg-danger">Tükendi (0)</span>
-                        ) : (
-                          <span className="badge text-bg-warning text-dark">
-                            Son {p.stockQuantity} adet
-                          </span>
-                        )}
-                      </li>
-                    ))}
-                  </ul>
+                  <div className="table-responsive">
+                    <table className="table table-sm table-compact align-middle mb-0 small">
+                      <thead>
+                        <tr>
+                          <th scope="col">Ürün</th>
+                          <th scope="col" className="text-end">Mevcut</th>
+                          <th scope="col" className="text-end">Öneri</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {procurementList.map((item) => (
+                          <tr key={item.productId}>
+                            <td>
+                              <div className="fw-semibold">{item.productName}</div>
+                              <div className="text-body-secondary">
+                                {item.categoryName} · Eşik ≤ {item.lowStockThreshold}
+                              </div>
+                            </td>
+                            <td className="text-end">
+                              {item.isOutOfStock ? (
+                                <span className="badge text-bg-danger">Tükendi (0)</span>
+                              ) : (
+                                <span className="badge text-bg-warning text-dark">
+                                  Son {item.currentStock}
+                                </span>
+                              )}
+                            </td>
+                            <td className="text-end text-tabular fw-bold text-success">
+                              +{item.suggestedOrderQty} adet
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
                 )
               })()}
             </div>

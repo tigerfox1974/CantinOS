@@ -3,7 +3,7 @@ import { Link, useParams } from 'react-router-dom'
 import { ErrorAlert, LoadingBlock } from '../../components/Feedback'
 import { OrderStatusBadge, PaymentStatusBadge } from '../../components/StatusBadge'
 import { publicApi } from '../../lib/api'
-import { formatDateTime, formatMoney } from '../../lib/format'
+import { formatDateTime, formatMoney, formatTime } from '../../lib/format'
 import { LIVE_INTERVAL_MS, usePolling } from '../../lib/polling'
 import type { OrderStatus, TrackResult, TrackingOrder } from '../../types/domain'
 import { CustomerCancelButton } from './CustomerCancelButton'
@@ -65,6 +65,26 @@ function TrackOrderCard({
       ) : (
         <>
           <p className="text-body-secondary mt-3 mb-0">{STATUS_MESSAGES[order.status]}</p>
+          {(order.status === 'NEW' || order.status === 'PREPARING') &&
+          typeof order.estimatedMinMinutes === 'number' &&
+          typeof order.estimatedMaxMinutes === 'number' ? (
+            <div className="alert alert-info py-2 px-3 small mt-2 mb-2 d-flex flex-wrap align-items-center justify-content-between gap-2">
+              <span>
+                ⏱️ Tahmini hazır olma:{' '}
+                <strong className="text-tabular">
+                  {order.estimatedReadyStartAt && order.estimatedReadyEndAt
+                    ? `${formatTime(order.estimatedReadyStartAt)}–${formatTime(order.estimatedReadyEndAt)}`
+                    : `${order.estimatedMinMinutes}–${order.estimatedMaxMinutes} dk`}
+                </strong>{' '}
+                <span className="text-body-secondary">
+                  ({order.estimatedMinMinutes}–{order.estimatedMaxMinutes} dk)
+                </span>
+              </span>
+              {typeof order.queuePosition === 'number' ? (
+                <span className="badge text-bg-primary text-tabular">Sıra #{order.queuePosition}</span>
+              ) : null}
+            </div>
+          ) : null}
           <CustomerCancelButton
             orderNumber={order.orderNumber}
             trackingToken={trackingToken}

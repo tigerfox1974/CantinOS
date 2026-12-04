@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 import { Modal } from '../../components/Modal'
 import { OrderStatusBadge, PaymentStatusBadge } from '../../components/StatusBadge'
 import { publicApi } from '../../lib/api'
-import { formatDateTime, formatMoney } from '../../lib/format'
+import { formatDateTime, formatMoney, formatTime } from '../../lib/format'
 import { LIVE_INTERVAL_MS, usePolling } from '../../lib/polling'
 import type { OnlineOrderResult, TrackingOrder } from '../../types/domain'
 import type { OrderSnapshot } from './cart'
@@ -137,6 +137,23 @@ export function OrderSuccessModal({ open, result, snapshot, onClose }: OrderSucc
         </div>
       ) : order ? (
         <>
+          {(order.status === 'NEW' || order.status === 'PREPARING') &&
+          typeof order.estimatedMinMinutes === 'number' &&
+          typeof order.estimatedMaxMinutes === 'number' ? (
+            <div className="alert alert-info py-2 px-3 small mt-2 mb-1 d-flex flex-wrap align-items-center justify-content-between gap-2">
+              <span>
+                ⏱️ Tahmini hazır olma:{' '}
+                <strong className="text-tabular">
+                  {order.estimatedReadyStartAt && order.estimatedReadyEndAt
+                    ? `${formatTime(order.estimatedReadyStartAt)}–${formatTime(order.estimatedReadyEndAt)}`
+                    : `${order.estimatedMinMinutes}–${order.estimatedMaxMinutes} dk`}
+                </strong>
+              </span>
+              {typeof order.queuePosition === 'number' ? (
+                <span className="badge text-bg-primary text-tabular">Sıra #{order.queuePosition}</span>
+              ) : null}
+            </div>
+          ) : null}
           <CustomerCancelButton
             orderNumber={result.orderNumber}
             trackingToken={result.trackingToken}

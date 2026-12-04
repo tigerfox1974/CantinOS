@@ -5,6 +5,7 @@ import type {
   AnalyticsFilters,
   AnalyticsReport,
   AvailabilityStatus,
+  BreakHeatmapCell,
   CashClosing,
   CashierOrderResult,
   CategoryInput,
@@ -26,6 +27,7 @@ import type {
   StockRestockRule,
   TrackingOrder,
   TrackResult,
+  WasteTreatItem,
 } from '../types/domain'
 import { AppError } from './errors'
 import {
@@ -292,6 +294,62 @@ function returnOrderStock(
   }
 }
 
+function getKitchenAvgPrepMinutes(store: MockStore): number {
+  const durations = store.orders
+    .filter((o) => o.status === 'DELIVERED' && o.deliveredAt)
+    .map((o) => (new Date(o.deliveredAt!).getTime() - new Date(o.createdAt).getTime()) / 60_000)
+    .filter((m) => Number.isFinite(m) && m >= 1 && m <= 60)
+  if (durations.length === 0) return 4
+  const avg = durations.reduce((sum, m) => sum + m, 0) / durations.length
+  return Math.min(12, Math.max(2, Math.round(avg)))
+}
+
+const HEATMAP_DAYS: Array<{ dow: number; label: string }> = [
+  { dow: 1, label: 'Pzt' },
+  { dow: 2, label: 'Sal' },
+  { dow: 3, label: 'Çar' },
+  { dow: 4, label: 'Per' },
+  { dow: 5, label: 'Cum' },
+]
+
+const NICOSIA_PARTS_FMT = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Asia/Nicosia',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  weekday: 'short',
+  hourCycle: 'h23',
+})
+
+const WEEKDAY_TO_DOW: Record<string, number> = {
+  Mon: 1,
+  Tue: 2,
+  Wed: 3,
+  Thu: 4,
+  Fri: 5,
+  Sat: 6,
+  Sun: 7,
+}
+
+function getNicosiaDateParts(iso: string): { date: string; hour: number; dow: number } {
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) {
+    return { date: '', hour: 12, dow: 1 }
+  }
+  const parts = NICOSIA_PARTS_FMT.formatToParts(d)
+  const year = parts.find((p) => p.type === 'year')?.value ?? '2026'
+  const month = parts.find((p) => p.type === 'month')?.value ?? '01'
+  const day = parts.find((p) => p.type === 'day')?.value ?? '01'
+  const hour = Number(parts.find((p) => p.type === 'hour')?.value ?? '12')
+  const weekday = parts.find((p) => p.type === 'weekday')?.value ?? 'Mon'
+  return {
+    date: `${year}-${month}-${day}`,
+    hour: Number.isFinite(hour) ? hour : 12,
+    dow: WEEKDAY_TO_DOW[weekday] ?? 1,
+  }
+}
+
 export async function mockRpc<T>(name: string, params: Record<string, unknown> = {}): Promise<T> {
   const store = getStore()
   const now = new Date()
@@ -336,8 +394,19 @@ export async function mockRpc<T>(name: string, params: Record<string, unknown> =
         })
         .filter((c) => c.products.length > 0)
 
+      const activeQueueCount = store.orders.filter(
+        (o) => o.status === 'NEW' || o.status === 'PREPARING',
+      ).length
+      const avgPrep = getKitchenAvgPrepMinutes(store)
+      const queuePenalty = activeQueueCount > 0 ? Math.floor((activeQueueCount - 1) / 3) * 2 : 0
+      const estimatedWaitMinMinutes = Math.max(2, avgPrep + queuePenalty)
+      const estimatedWaitMaxMinutes = estimatedWaitMinMinutes + Math.max(3, Math.round(avgPrep * 0.5))
+
       const menu: PublicMenu = {
         onlineOrderingEnabled: store.onlineOrderingEnabled,
+        estimatedWaitMinMinutes,
+        estimatedWaitMaxMinutes,
+        activeQueueCount,
         categories,
       }
       return menu as T
@@ -497,6 +566,29 @@ export async function mockRpc<T>(name: string, params: Record<string, unknown> =
         return { expired: false, order: null } as T
       }
 
+      let queuePosition: number | null = null
+      let estimatedMinMinutes: number | null = null
+      let estimatedMaxMinutes: number | null = null
+      let estimatedReadyStartAt: string | null = null
+      let estimatedReadyEndAt: string | null = null
+
+      if (order.status === 'NEW' || order.status === 'PREPARING') {
+        const orderTarget = new Date(order.targetDeliveryAt).getTime()
+        const ahead = store.orders.filter((o) => {
+          if (o.id === order.id || (o.status !== 'NEW' && o.status !== 'PREPARING')) return false
+          const oTarget = new Date(o.targetDeliveryAt).getTime()
+          return oTarget < orderTarget || (oTarget === orderTarget && o.orderNumber < order.orderNumber)
+        }).length
+        const avgPrep = getKitchenAvgPrepMinutes(store)
+        const base = order.status === 'PREPARING' ? Math.max(2, Math.round(avgPrep * 0.6)) : avgPrep
+        queuePosition = ahead + 1
+        estimatedMinMinutes = Math.max(2, base + Math.floor(ahead / 3) * 2)
+        estimatedMaxMinutes = estimatedMinMinutes + Math.max(3, Math.round(avgPrep * 0.5))
+        const anchorMs = Math.max(now.getTime(), orderTarget)
+        estimatedReadyStartAt = new Date(anchorMs + estimatedMinMinutes * 60_000).toISOString()
+        estimatedReadyEndAt = new Date(anchorMs + estimatedMaxMinutes * 60_000).toISOString()
+      }
+
       const trackingOrder: TrackingOrder = {
         orderNumber: order.orderNumber,
         status: order.status,
@@ -508,6 +600,11 @@ export async function mockRpc<T>(name: string, params: Record<string, unknown> =
         createdAt: order.createdAt,
         updatedAt: order.updatedAt,
         deliveredAt: order.deliveredAt,
+        queuePosition,
+        estimatedMinMinutes,
+        estimatedMaxMinutes,
+        estimatedReadyStartAt,
+        estimatedReadyEndAt,
         items: order.items.map((i) => ({
           productName: i.productName,
           quantity: i.quantity,
@@ -1301,15 +1398,100 @@ export async function mockRpc<T>(name: string, params: Record<string, unknown> =
 
     case 'staff_analytics_report': {
       resolveStaff(String(params.p_token || ''))
-      const filters = params.p_filters as AnalyticsFilters
+      const filters = (params.p_filters ?? {}) as AnalyticsFilters
+      const fromDate = filters.from || '2000-01-01'
+      const toDate = filters.to || '2099-12-31'
+
+      const filteredOrders = store.orders.filter((order) => {
+        const { date } = getNicosiaDateParts(order.createdAt)
+        if (date < fromDate || date > toDate) return false
+        if (filters.source && order.source !== filters.source) return false
+        if (
+          filters.categoryId &&
+          !order.items.some((item) => {
+            const prod = store.products.find((p) => p.id === item.productId)
+            return prod?.categoryId === filters.categoryId
+          })
+        ) {
+          return false
+        }
+        if (
+          filters.paymentMethod &&
+          !order.payments.some((p) => p.paymentMethod === filters.paymentMethod)
+        ) {
+          return false
+        }
+        return true
+      })
 
       let totalCash = 0
       let totalCard = 0
       let totalRefunds = 0
       let deliveredRevenue = 0
-      for (const order of store.orders) {
-        if (order.status === 'DELIVERED') deliveredRevenue += order.totalAmount
+      const productMap = new Map<string, { name: string; quantity: number; revenue: number }>()
+      const categoryMap = new Map<string, { name: string; quantity: number; revenue: number }>()
+      const hourlyMap = new Map<number, { hour: number; orders: number; revenue: number }>()
+      const heatmapMap = new Map<string, { orders: number; revenue: number }>()
+      const dailyMap = new Map<string, { date: string; orders: number; revenue: number }>()
+      const monthlyMap = new Map<string, { month: string; orders: number; revenue: number }>()
+
+      for (let h = 0; h < 24; h++) {
+        hourlyMap.set(h, { hour: h, orders: 0, revenue: 0 })
+      }
+
+      for (const order of filteredOrders) {
+        if (order.status === 'DELIVERED') {
+          deliveredRevenue += order.totalAmount
+          const dParts = getNicosiaDateParts(order.deliveredAt ?? order.createdAt)
+          if (dParts.date >= fromDate && dParts.date <= toDate) {
+            const dEntry = dailyMap.get(dParts.date) ?? { date: dParts.date, orders: 0, revenue: 0 }
+            dEntry.orders += 1
+            dEntry.revenue = Math.round((dEntry.revenue + order.totalAmount) * 100) / 100
+            dailyMap.set(dParts.date, dEntry)
+
+            const monthKey = dParts.date.slice(0, 7)
+            const mEntry = monthlyMap.get(monthKey) ?? { month: monthKey, orders: 0, revenue: 0 }
+            mEntry.orders += 1
+            mEntry.revenue = Math.round((mEntry.revenue + order.totalAmount) * 100) / 100
+            monthlyMap.set(monthKey, mEntry)
+          }
+        }
+
+        if (order.status !== 'CANCELLED') {
+          const { hour, dow } = getNicosiaDateParts(order.createdAt)
+          const hEntry = hourlyMap.get(hour)!
+          hEntry.orders += 1
+          hEntry.revenue = Math.round((hEntry.revenue + order.totalAmount) * 100) / 100
+
+          const hmKey = `${dow}-${hour}`
+          const hmEntry = heatmapMap.get(hmKey) ?? { orders: 0, revenue: 0 }
+          hmEntry.orders += 1
+          hmEntry.revenue = Math.round((hmEntry.revenue + order.totalAmount) * 100) / 100
+          heatmapMap.set(hmKey, hmEntry)
+
+          for (const item of order.items) {
+            const pEntry = productMap.get(item.productName) ?? {
+              name: item.productName,
+              quantity: 0,
+              revenue: 0,
+            }
+            pEntry.quantity += item.quantity
+            pEntry.revenue = Math.round((pEntry.revenue + item.lineTotal) * 100) / 100
+            productMap.set(item.productName, pEntry)
+
+            const cEntry = categoryMap.get(item.categoryName) ?? {
+              name: item.categoryName,
+              quantity: 0,
+              revenue: 0,
+            }
+            cEntry.quantity += item.quantity
+            cEntry.revenue = Math.round((cEntry.revenue + item.lineTotal) * 100) / 100
+            categoryMap.set(item.categoryName, cEntry)
+          }
+        }
+
         for (const p of order.payments) {
+          if (filters.paymentMethod && p.paymentMethod !== filters.paymentMethod) continue
           if (p.paymentType === 'PAYMENT') {
             if (p.paymentMethod === 'CASH') totalCash += p.amount
             if (p.paymentMethod === 'CARD') totalCard += p.amount
@@ -1321,29 +1503,87 @@ export async function mockRpc<T>(name: string, params: Record<string, unknown> =
         }
       }
 
+      const breakHeatmap: BreakHeatmapCell[] = []
+      for (const day of HEATMAP_DAYS) {
+        for (let hour = 7; hour <= 18; hour++) {
+          const hit = heatmapMap.get(`${day.dow}-${hour}`)
+          breakHeatmap.push({
+            dayOfWeek: day.dow,
+            dayLabel: day.label,
+            hour,
+            orders: hit?.orders ?? 0,
+            revenue: hit?.revenue ?? 0,
+          })
+        }
+      }
+
+      let wasteQuantity = 0
+      let wasteCost = 0
+      let treatQuantity = 0
+      let treatCost = 0
+      let staffQuantity = 0
+      let staffCost = 0
+      const wasteItemMap = new Map<string, WasteTreatItem>()
+
+      for (const m of store.stockMovements) {
+        if (m.movementType !== 'WASTE' && m.movementType !== 'TREAT' && m.movementType !== 'STAFF_CONSUMPTION') {
+          continue
+        }
+        const { date } = getNicosiaDateParts(m.createdAt)
+        if (date < fromDate || date > toDate) continue
+        const prod = store.products.find((p) => p.id === m.productId)
+        if (filters.categoryId && prod?.categoryId !== filters.categoryId) continue
+        const qty = Math.abs(m.delta)
+        const unitPrice = prod?.price ?? 0
+        const cost = Math.round(qty * unitPrice * 100) / 100
+        if (m.movementType === 'WASTE') {
+          wasteQuantity += qty
+          wasteCost += cost
+        } else if (m.movementType === 'TREAT') {
+          treatQuantity += qty
+          treatCost += cost
+        } else {
+          staffQuantity += qty
+          staffCost += cost
+        }
+        const wKey = `${m.movementType}:${m.productId}`
+        const existing = wasteItemMap.get(wKey)
+        if (existing) {
+          existing.quantity += qty
+          existing.estimatedCost = Math.round((existing.estimatedCost + cost) * 100) / 100
+        } else {
+          wasteItemMap.set(wKey, {
+            movementType: m.movementType,
+            productId: m.productId,
+            productName: m.productName,
+            quantity: qty,
+            unitPrice,
+            estimatedCost: cost,
+          })
+        }
+      }
+
       const report: AnalyticsReport = {
-        topProducts: store.products.slice(0, 5).map((p) => ({
-          name: p.name,
-          quantity: 4,
-          revenue: p.price * 4,
-        })),
-        categoryDistribution: store.categories.map((c) => ({
-          name: c.name,
-          quantity: 6,
-          revenue: 160,
-        })),
-        hourly: [
-          { hour: 9, orders: 2, revenue: 60 },
-          { hour: 10, orders: 4, revenue: 140 },
-          { hour: 11, orders: 3, revenue: 95 },
-          { hour: 12, orders: 6, revenue: 210 },
-        ],
-        dailyRevenue: [
-          { date: filters.from, orders: store.orders.length, revenue: Math.round((totalCash + totalCard) * 100) / 100 },
-        ],
-        monthlyRevenue: [
-          { month: filters.from.slice(0, 7), orders: store.orders.length, revenue: Math.round((totalCash + totalCard) * 100) / 100 },
-        ],
+        topProducts: Array.from(productMap.values())
+          .sort((a, b) => b.revenue - a.revenue || b.quantity - a.quantity)
+          .slice(0, 20),
+        categoryDistribution: Array.from(categoryMap.values()).sort((a, b) => b.revenue - a.revenue),
+        hourly: Array.from(hourlyMap.values()),
+        breakHeatmap,
+        dailyRevenue: Array.from(dailyMap.values()).sort((a, b) => a.date.localeCompare(b.date)),
+        monthlyRevenue: Array.from(monthlyMap.values()).sort((a, b) => a.month.localeCompare(b.month)),
+        wasteTreatSummary: {
+          wasteQuantity,
+          wasteCost: Math.round(wasteCost * 100) / 100,
+          treatQuantity,
+          treatCost: Math.round(treatCost * 100) / 100,
+          staffQuantity,
+          staffCost: Math.round(staffCost * 100) / 100,
+          totalCost: Math.round((wasteCost + treatCost + staffCost) * 100) / 100,
+          items: Array.from(wasteItemMap.values()).sort(
+            (a, b) => b.estimatedCost - a.estimatedCost || b.quantity - a.quantity,
+          ),
+        },
         paymentSummary: {
           collections: Math.round((totalCash + totalCard) * 100) / 100,
           revenue: Math.round(deliveredRevenue * 100) / 100,
@@ -1351,7 +1591,7 @@ export async function mockRpc<T>(name: string, params: Record<string, unknown> =
           cash: Math.round(totalCash * 100) / 100,
           card: Math.round(totalCard * 100) / 100,
         },
-        orders: store.orders.map((o) => ({
+        orders: filteredOrders.map((o) => ({
           orderNumber: o.orderNumber,
           createdAt: o.createdAt,
           deliveredAt: o.deliveredAt,
@@ -1361,7 +1601,9 @@ export async function mockRpc<T>(name: string, params: Record<string, unknown> =
           totalAmount: o.totalAmount,
           customerName: o.customerName,
         })),
-        cashClosings: store.cashClosings,
+        cashClosings: store.cashClosings.filter(
+          (c) => c.businessDate >= fromDate && c.businessDate <= toDate,
+        ),
       }
       return report as T
     }

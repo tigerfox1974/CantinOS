@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import { NavLink, useNavigate } from 'react-router-dom'
 import { roleHome, roleLabel, useAuth } from '../features/staff-auth/AuthProvider'
+import { InstallAppButton } from './InstallAppButton'
 
 const NAV_ITEMS = [
   { role: 'KITCHEN', to: '/personel/mutfak', label: 'Mutfak' },
@@ -46,6 +47,7 @@ export function AppShell({ children, fluid = false }: { children: ReactNode; flu
               <div className="small fw-semibold">{session.staff.displayName}</div>
               <div className="small text-white-50">{roleLabel(session.staff.role)}</div>
             </div>
+            <InstallAppButton className="btn btn-sm btn-outline-light" />
             <button
               type="button"
               className="btn btn-sm btn-outline-light"

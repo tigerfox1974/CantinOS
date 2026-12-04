@@ -8,6 +8,8 @@ import {
   orderRemainingToTargetMinutes,
   orderUrgencyForOrder,
   sortKitchenOrders,
+  summarizeBatchPrep,
+  estimateKitchenWaitRange,
 } from './kitchen-utils'
 
 const mockOrder = (overrides: Partial<StaffOrder>): StaffOrder => ({
@@ -103,5 +105,66 @@ describe('mutfak yardımcı fonksiyonları', () => {
       targetDeliveryAt: '2026-12-04T09:15:00Z',
     })
     expect(orderUrgencyForOrder(immediateLate, now, DEFAULT_THRESHOLDS)).toBe('late')
+  })
+
+  it('bekleyen ürün toplu üretim sayacı ve tahmini bekleme aralığı üretir', () => {
+    const orders: StaffOrder[] = [
+      mockOrder({
+        id: 'o-1',
+        status: 'NEW',
+        items: [
+          {
+            productId: 'p1',
+            productName: 'Kaşarlı Tost',
+            categoryName: 'Tostlar',
+            unitPrice: 45,
+            quantity: 3,
+            lineNote: null,
+            lineTotal: 135,
+          },
+        ],
+      }),
+      mockOrder({
+        id: 'o-2',
+        status: 'PREPARING',
+        items: [
+          {
+            productId: 'p1',
+            productName: 'Kaşarlı Tost',
+            categoryName: 'Tostlar',
+            unitPrice: 45,
+            quantity: 2,
+            lineNote: null,
+            lineTotal: 90,
+          },
+        ],
+      }),
+      mockOrder({
+        id: 'o-3',
+        status: 'READY',
+        items: [
+          {
+            productId: 'p2',
+            productName: 'Su',
+            categoryName: 'İçecekler',
+            unitPrice: 10,
+            quantity: 4,
+            lineNote: null,
+            lineTotal: 40,
+          },
+        ],
+      }),
+    ]
+
+    const batch = summarizeBatchPrep(orders)
+    expect(batch).toHaveLength(1)
+    expect(batch[0].totalQuantity).toBe(5)
+    expect(batch[0].preparingQuantity).toBe(2)
+    expect(batch[0].newQuantity).toBe(3)
+
+    const wait = estimateKitchenWaitRange(orders, 6)
+    expect(wait.activeQueueCount).toBe(2)
+    expect(wait.minMinutes).toBe(6)
+    expect(wait.maxMinutes).toBeGreaterThan(wait.minMinutes)
   })
 })

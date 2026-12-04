@@ -1,4 +1,4 @@
-import type { AvailabilityStatus, StockMovementType, StockRestockRule } from '../types/domain'
+import type { AvailabilityStatus, StockMovementType, StockProductSummary, StockRestockRule } from '../types/domain'
 
 export interface StockBadgeSource {
   availabilityStatus: AvailabilityStatus
@@ -43,4 +43,50 @@ export const STOCK_RESTOCK_RULE_LABELS: Record<StockRestockRule, string> = {
   ALWAYS: 'Her zaman stoğa geri ekle',
   IF_NOT_PREPARING: 'Hazırlık başladıysa ekleme',
   MANAGER_DECIDES: 'Yönetici karar versin',
+}
+
+export interface ProcurementSuggestion {
+  productId: string
+  productName: string
+  categoryName: string
+  currentStock: number
+  lowStockThreshold: number
+  targetStock: number
+  suggestedOrderQty: number
+  isOutOfStock: boolean
+}
+
+/**
+ * Stok takibi açık ve kritik seviye veya altına düşen aktif/kapalı ürünler için
+ * otomatik satın alma / tedarik öneri listesi üretir.
+ */
+export function buildProcurementList(products: StockProductSummary[]): ProcurementSuggestion[] {
+  return products
+    .filter(
+      (p) =>
+        p.trackStock &&
+        p.availabilityStatus !== 'ARCHIVED' &&
+        p.stockQuantity <= p.lowStockThreshold,
+    )
+    .map((p) => {
+      const current = Math.max(0, p.stockQuantity)
+      const targetStock = Math.max(p.lowStockThreshold * 3, 10)
+      const suggestedOrderQty = Math.max(1, targetStock - current)
+      return {
+        productId: p.id,
+        productName: p.name,
+        categoryName: p.categoryName,
+        currentStock: p.stockQuantity,
+        lowStockThreshold: p.lowStockThreshold,
+        targetStock,
+        suggestedOrderQty,
+        isOutOfStock: p.stockQuantity <= 0,
+      }
+    })
+    .sort(
+      (a, b) =>
+        Number(b.isOutOfStock) - Number(a.isOutOfStock) ||
+        a.currentStock - b.currentStock ||
+        a.productName.localeCompare(b.productName, 'tr-TR'),
+    )
 }

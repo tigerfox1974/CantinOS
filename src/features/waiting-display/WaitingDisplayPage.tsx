@@ -1,9 +1,11 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { SpinningCounter } from '../../components/SpinningCounter'
 import { ErrorAlert } from '../../components/Feedback'
 import { publicApi } from '../../lib/api'
 import { formatDate, formatTime, formatWeekday } from '../../lib/format'
 import { useClock, usePolling } from '../../lib/polling'
+import { useWaitingDing } from './useWaitingDing'
+import { getWaitingScaleClass } from './waiting-utils'
 
 function toTime(value: string): number {
   const time = new Date(value).getTime()
@@ -51,6 +53,8 @@ function ReadyOrderCard({ orderNumber, index }: { orderNumber: number; index: nu
 export function WaitingDisplayPage() {
   const { data, error, loading, refresh, lastUpdatedAt } = usePolling(() => publicApi.displayOrders())
   const now = useClock(1000)
+  const ding = useWaitingDing()
+  const prevReadyNumbersRef = useRef<Set<number> | null>(null)
 
   const orders = useMemo(() => data ?? [], [data])
 
@@ -79,9 +83,26 @@ export function WaitingDisplayPage() {
   )
 
   const total = queued.length + preparing.length + ready.length
+  const scaleClass = getWaitingScaleClass(preparing.length, ready.length)
+  const { playReadyDing } = ding
+
+  useEffect(() => {
+    if (!data) return
+    const currentReady = ready.map((o) => o.orderNumber)
+    if (prevReadyNumbersRef.current === null) {
+      prevReadyNumbersRef.current = new Set(currentReady)
+      return
+    }
+    const prev = prevReadyNumbersRef.current
+    const hasNewlyReady = currentReady.some((num) => !prev.has(num))
+    prevReadyNumbersRef.current = new Set(currentReady)
+    if (hasNewlyReady) {
+      playReadyDing()
+    }
+  }, [data, ready, playReadyDing])
 
   return (
-    <div className="waiting-screen">
+    <div className={`waiting-screen${scaleClass ? ` ${scaleClass}` : ''}`}>
       <header className="waiting-header">
         <div className="d-flex align-items-center gap-3 gap-md-4">
           <img
@@ -99,10 +120,32 @@ export function WaitingDisplayPage() {
             <h1 className="display-6 fw-bold mb-0 text-white">Siparişler</h1>
           </div>
         </div>
-        <div className="text-end">
-          <div className="display-4 fw-bold text-tabular lh-1">{formatTime(now)}</div>
-          <div className="mt-1" style={{ color: 'rgba(255,255,255,0.65)' }}>
-            {formatDate(now)} · {formatWeekday(now)}
+        <div className="d-flex flex-wrap align-items-center gap-3">
+          <div className="d-flex flex-wrap gap-2 align-items-center">
+            {ding.needsInteraction ? (
+              <button
+                type="button"
+                className="btn btn-sm btn-warning rounded-pill px-3"
+                onClick={ding.unlockSound}
+              >
+                🔇 Sesi Etkinleştir
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className={`btn btn-sm rounded-pill px-3 ${ding.enabled ? 'btn-success' : 'btn-outline-light'}`}
+              aria-pressed={ding.enabled}
+              onClick={ding.toggle}
+              title={ding.enabled ? 'Hazır siparişlerde sesli ding uyarısı açık' : 'Sesli ding uyarısını aç'}
+            >
+              {ding.enabled ? '🔔 Ding Açık' : '🔇 Ding Kapalı'}
+            </button>
+          </div>
+          <div className="text-end">
+            <div className="display-4 fw-bold text-tabular lh-1">{formatTime(now)}</div>
+            <div className="mt-1" style={{ color: 'rgba(255,255,255,0.65)' }}>
+              {formatDate(now)} · {formatWeekday(now)}
+            </div>
           </div>
         </div>
       </header>

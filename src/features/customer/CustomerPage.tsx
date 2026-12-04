@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { EmptyState, ErrorAlert, LoadingBlock } from '../../components/Feedback'
+import { InstallAppButton } from '../../components/InstallAppButton'
 import { publicApi } from '../../lib/api'
 import { formatTime } from '../../lib/format'
 import { useOnlineStatus, usePolling } from '../../lib/polling'
@@ -377,9 +378,16 @@ export function CustomerPage() {
         <div className="customer-layout">
           <section aria-labelledby="menu-heading" className="w-100">
             <div className="d-flex flex-wrap align-items-baseline justify-content-between gap-2 mb-3">
-              <h2 id="menu-heading" className="h4 mb-0">
-                {headingTitle}
-              </h2>
+              <div className="d-flex flex-wrap align-items-center gap-2">
+                <h2 id="menu-heading" className="h4 mb-0">
+                  {headingTitle}
+                </h2>
+                {menu.onlineOrderingEnabled && typeof menu.estimatedWaitMinMinutes === 'number' ? (
+                  <span className="badge rounded-pill text-bg-light border text-primary fw-semibold">
+                    ⏱️ Tahmini hazırlık: {menu.estimatedWaitMinMinutes}–{menu.estimatedWaitMaxMinutes} dk
+                  </span>
+                ) : null}
+              </div>
               <span className="text-body-secondary small">{displayedProducts.length} ürün</span>
             </div>
 
@@ -456,6 +464,7 @@ export function CustomerPage() {
             </p>
           </div>
           <div className="d-flex flex-wrap align-items-center gap-2">
+            <InstallAppButton className="btn btn-sm btn-light" />
             <span className="live-indicator text-white">
               <span className="live-dot" aria-hidden="true" />
               {menuState.lastUpdatedAt ? `Canlı menü · ${formatTime(menuState.lastUpdatedAt)}` : 'Canlı menü'}

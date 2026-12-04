@@ -71,6 +71,9 @@ export interface MenuCategory {
 export interface PublicMenu {
   onlineOrderingEnabled: boolean
   categories: MenuCategory[]
+  estimatedWaitMinMinutes?: number
+  estimatedWaitMaxMinutes?: number
+  activeQueueCount?: number
 }
 
 export interface DeliverySlot {
@@ -101,6 +104,11 @@ export interface TrackingOrder {
   createdAt: string
   updatedAt: string
   deliveredAt: string | null
+  queuePosition?: number | null
+  estimatedMinMinutes?: number | null
+  estimatedMaxMinutes?: number | null
+  estimatedReadyStartAt?: string | null
+  estimatedReadyEndAt?: string | null
   items: PublicOrderItem[]
 }
 
@@ -372,12 +380,42 @@ export interface NamedAmount {
   revenue: number
 }
 
+export interface BreakHeatmapCell {
+  dayOfWeek: number
+  dayLabel: string
+  hour: number
+  orders: number
+  revenue: number
+}
+
+export interface WasteTreatItem {
+  movementType: 'WASTE' | 'TREAT' | 'STAFF_CONSUMPTION'
+  productId: string
+  productName: string
+  quantity: number
+  unitPrice: number
+  estimatedCost: number
+}
+
+export interface WasteTreatSummary {
+  wasteQuantity: number
+  wasteCost: number
+  treatQuantity: number
+  treatCost: number
+  staffQuantity: number
+  staffCost: number
+  totalCost: number
+  items: WasteTreatItem[]
+}
+
 export interface AnalyticsReport {
   topProducts: NamedAmount[]
   categoryDistribution: NamedAmount[]
   hourly: Array<{ hour: number; orders: number; revenue: number }>
   dailyRevenue: Array<{ date: string; orders: number; revenue: number }>
   monthlyRevenue: Array<{ month: string; orders: number; revenue: number }>
+  breakHeatmap?: BreakHeatmapCell[]
+  wasteTreatSummary?: WasteTreatSummary
   paymentSummary: {
     collections: number
     revenue: number
