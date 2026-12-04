@@ -14,7 +14,7 @@
 |---|---|---|---|---|
 | **Aşama 1** | Kritik Düzeltmeler & Güvenlik (Canlı Öncesi) | 9 | 9 | ✅ Tamamlandı |
 | **Aşama 2** | Operasyonel İyileştirmeler (Tablet POS, Hız & Kararlılık) | 10 | 10 | ✅ Tamamlandı |
-| **Aşama 3** | Yeni Özellikler & Katma Değer | 7 | 4 | 🔄 Devam Ediyor |
+| **Aşama 3** | Yeni Özellikler & Katma Değer | 7 | 4 | 🗓️ 3.4–3.7 Tamamlandı (3.1–3.3 İleride) |
 
 ---
 
@@ -95,14 +95,17 @@ Amaç: Teneffüs yoğunluğunda hem **dokunmatik tablet POS** hem **PC/Laptop** 
 
 Amaç: Ürünü okul kantini ve veli/öğrenci ekosistemi için benzersiz kılan ileri özellikleri eklemek.
 
-- [ ] **3.1 Öğrenci / Müşteri Hesabı, Ön Ödemeli Bakiye & Veli Harcama Limiti:**
+### İleride Geliştirilecek Maddeler (Backlog)
+- [ ] **3.1 Öğrenci / Müşteri Hesabı, Ön Ödemeli Bakiye & Veli Harcama Limiti** *(İleride Geliştirilecek)*:
   - `customer_accounts` ve değiştirilemez `wallet_ledger` tabloları.
   - Müşteri numarası (`C-10001`), QR/barkod kartı, geçmiş siparişler, favoriler ve teslim sonrası puan kazanımı.
   - Günlük/haftalık harcama limiti ve kasada kamera/USB barkod okuyucu ile tek okutma ödeme.
-- [ ] **3.2 Alerjen, İçerik ve Kalori Etiketleri:**
+- [ ] **3.2 Alerjen, İçerik ve Kalori Etiketleri** *(İleride Geliştirilecek)*:
   - Ürün kartlarında ve formda alerjen uyarıları (glüten, süt, fındık vb.) ve kalori bilgisi.
-- [ ] **3.3 Kombo / Fırsat Menüleri:**
+- [ ] **3.3 Kombo / Fırsat Menüleri** *(İleride Geliştirilecek)*:
   - Örn. "Kaşarlı Tost + Ayran" kombo ürün tanımı ve sipariş anında her bileşenin stoğundan otomatik düşüm.
+
+### Tamamlanan Maddeler (3.4–3.7)
 - [x] **3.4 Mutfak Toplu Üretim Sayacı (Batch Prep) & Dinamik Tahmini Hazırlık Süresi:**
   - Mutfak üst bandında bekleyen toplam ürün özeti (`12× Kaşarlı Tost`, `5× Karışık Tost`).
   - Geçmiş hazırlama sürelerine göre müşteriye gerçekçi sıra ve tahmini hazır olma zaman aralığı (`12:18–12:22`).
